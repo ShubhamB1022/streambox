@@ -1,0 +1,18 @@
+# Render "Blueprint": Render reads this file and creates the service for you.
+# See docs/DEPLOYMENT.md for the click-by-click steps.
+services:
+  - type: web
+    name: streambox
+    runtime: node
+    plan: free
+    # --include=dev because NODE_ENV=production would otherwise skip Vite, which the build needs
+    buildCommand: npm ci --prefix server && npm ci --prefix client --include=dev && npm run build --prefix client
+    startCommand: npm start --prefix server
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "22"
+      - key: JWT_SECRET
+        generateValue: true # Render creates a long random secret
