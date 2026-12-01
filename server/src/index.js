@@ -5,22 +5,46 @@ import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { UPLOAD_DIR } from './db.js';
 import authRoutes from './routes/auth.js';
 import titleRoutes from './routes/titles.js';
 import listRoutes from './routes/list.js';
+import progressRoutes from './routes/progress.js';
+import adminRoutes from './routes/admin.js';
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
-app.use(express.json()); // parse JSON request bodies into req.body
+app.disable('x-powered-by'); // don't advertise the framework
+
+// Basic security headers on every response.
+app.use((req, res, next) => {
+  res.set({
+    'X-Content-Type-Options': 'nosniff', // browsers must trust our Content-Type (matters for uploads)
+    'Referrer-Policy': 'strict-origin-when-cross-origin',
+    'X-Frame-Options': 'SAMEORIGIN', // the site can't be embedded by other sites (clickjacking)
+  });
+  next();
+});
+
+app.use(express.json({ limit: '100kb' })); // parse JSON request bodies into req.body
 
 // ---- API routes ----
 app.get('/api/health', (req, res) => res.json({ ok: true })); // used by hosting platforms to check the app is alive
 app.use('/api/auth', authRoutes);
 app.use('/api/titles', titleRoutes);
 app.use('/api/my-list', listRoutes);
+app.use('/api/progress', progressRoutes);
+app.use('/api/admin', adminRoutes);
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
 
+// ---- Images ----
+// /images = artwork shipped with the code; /uploads = posters uploaded by admins.
+// fallthrough:false makes a missing image a real 404 instead of the React page.
+const IMAGE_CACHE = { maxAge: '7d' };
+app.use('/images', express.static(path.join(__dirname, '..', 'public', 'images'), { ...IMAGE_CACHE, fallthrough: false }));
+app.use('/uploads', express.static(UPLOAD_DIR, { ...IMAGE_CACHE, fallthrough: false }));
+
 // ---- Serve the React build (production) ----
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const clientDist = path.join(__dirname, '..', '..', 'client', 'dist');
 if (fs.existsSync(clientDist)) {
   app.use(express.static(clientDist));
@@ -33,6 +57,9 @@ if (fs.existsSync(clientDist)) {
 
 // ---- Central error handler (Express 5 forwards errors from async handlers here) ----
 app.use((err, req, res, next) => {
+  if (err.type === 'entity.too.large') return res.status(413).json({ error: 'File too large (max 5 MB)' });
+  if (err.type === 'entity.parse.failed') return res.status(400).json({ error: 'Invalid JSON' });
+  if (err.status === 404) return res.status(404).json({ error: 'Not found' });
   console.error(err);
   res.status(500).json({ error: 'Something went wrong on the server' });
 });

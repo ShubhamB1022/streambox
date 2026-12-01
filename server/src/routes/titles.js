@@ -1,43 +1,87 @@
 import { Router } from 'express';
-import { catalog, ROWS, summary } from '../catalog.js';
-import { requireAuth } from '../auth.js';
+import { loadDb } from '../db.js';
+import { requireAuth, optionalAuth } from '../auth.js';
+import { summary, findTitle, viewCounts, continueWatching, similarTitles, isInProgress, withPercent } from '../content.js';
 
 const router = Router();
+const ROW_SIZE = 12;
+const DAY = 24 * 60 * 60 * 1000;
 
-// GET /api/titles?q=sintel  -> search by title or genre
+// GET /api/titles?q=sintel  -> search by title, genre or language
 router.get('/', (req, res) => {
   const q = String(req.query.q ?? '').trim().toLowerCase();
+  const { titles } = loadDb();
   const items = q
-    ? catalog.filter((t) => t.title.toLowerCase().includes(q) || t.genres.some((g) => g.toLowerCase().includes(q)))
-    : catalog;
+    ? titles.filter((t) =>
+        t.title.toLowerCase().includes(q) ||
+        t.language.toLowerCase().includes(q) ||
+        t.genres.some((g) => g.toLowerCase().includes(q)))
+    : titles;
   res.json(items.map(summary));
 });
 
-// GET /api/titles/home  -> everything the home page needs in one request
+// GET /api/titles/home  -> everything the home page needs in one request.
+// Logged-in viewers also get their Continue Watching row.
 // (declared before '/:id' so "home" isn't treated as an id)
-router.get('/home', (req, res) => {
-  res.json({
-    featured: summary(catalog.find((t) => t.featured) ?? catalog[0]),
-    rows: ROWS.map((r) => ({
-      key: r.key,
-      title: r.title,
-      items: catalog.filter((t) => t.rows.includes(r.key)).map(summary),
+router.get('/home', optionalAuth, (req, res) => {
+  const db = loadDb();
+  const all = db.titles;
+  const newest = [...all].sort((a, b) => Date.parse(b.addedAt) - Date.parse(a.addedAt));
+  const topRated = [...all].sort((a, b) => b.rating - a.rating);
+
+  // Popular = most viewers ever. Trending = most viewers in the last 7 days, topped up
+  // with the newest titles while the site has little viewing activity.
+  const allViews = viewCounts(db);
+  const weekViews = viewCounts(db, Date.now() - 7 * DAY);
+  const popular = [...all].sort((a, b) => (allViews[b.id] ?? 0) - (allViews[a.id] ?? 0) || b.rating - a.rating);
+  const watchedThisWeek = all.filter((t) => weekViews[t.id]).sort((a, b) => weekViews[b.id] - weekViews[a.id]);
+  const trending = [...watchedThisWeek, ...newest.filter((t) => !weekViews[t.id])];
+
+  const featured = all.filter((t) => t.featured);
+  const heroes = (featured.length ? featured : topRated.slice(0, 1)).map(summary);
+
+  const rows = [
+    { key: 'trending', title: 'Trending Now', items: trending },
+    { key: 'popular', title: 'Popular on StreamBox', items: popular },
+    { key: 'top-rated', title: 'Top Rated', items: topRated },
+    { key: 'recent', title: 'Recently Added', items: newest },
+    ...db.categories.map((c) => ({
+      key: `category-${c.key}`,
+      title: c.title,
+      items: all.filter((t) => t.categories.includes(c.key)),
     })),
+  ].map((r) => ({ ...r, items: r.items.slice(0, ROW_SIZE).map(summary) }));
+
+  res.json({
+    featured: heroes[0] ?? null, // kept for older clients
+    heroes,
+    continueWatching: req.userId ? continueWatching(db, req.userId) : [],
+    rows: rows.filter((r) => r.items.length),
   });
 });
 
-// GET /api/titles/:id  -> details for one title
-router.get('/:id', (req, res) => {
-  const title = catalog.find((t) => t.id === req.params.id);
+// GET /api/titles/:id  -> details, similar titles, and (when logged in) the viewer's
+// My List status and saved position.
+router.get('/:id', optionalAuth, (req, res) => {
+  const db = loadDb();
+  const title = findTitle(db, req.params.id);
   if (!title) return res.status(404).json({ error: 'Title not found' });
-  res.json(summary(title));
+  const saved = req.userId ? db.progress[req.userId]?.[title.id] : null;
+  res.json({
+    ...summary(title),
+    similar: similarTitles(db, title),
+    inMyList: req.userId ? (db.lists[req.userId] ?? []).includes(title.id) : false,
+    progress: isInProgress(saved) ? withPercent(saved) : null,
+  });
 });
 
-// GET /api/titles/:id/play  -> the video URL, only for logged-in users
+// GET /api/titles/:id/play  -> the video URL plus where to resume, only for logged-in users
 router.get('/:id/play', requireAuth, (req, res) => {
-  const title = catalog.find((t) => t.id === req.params.id);
+  const db = loadDb();
+  const title = findTitle(db, req.params.id);
   if (!title) return res.status(404).json({ error: 'Title not found' });
-  res.json({ videoUrl: title.video });
+  const saved = db.progress[req.userId]?.[title.id];
+  res.json({ videoUrl: title.video, startAt: isInProgress(saved) ? saved.position : 0 });
 });
 
 export default router;

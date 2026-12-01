@@ -2,11 +2,12 @@ import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { randomUUID } from 'node:crypto';
 import { loadDb, saveDb } from '../db.js';
-import { signToken, requireAuth } from '../auth.js';
+import { signToken, requireAuth, isAdminEmail } from '../auth.js';
 
 const router = Router();
-// Never send passwordHash to the browser.
-const publicUser = (u) => ({ id: u.id, email: u.email, name: u.name });
+// Never send passwordHash to the browser. isAdmin only decides whether the UI shows
+// the Admin link; the server re-checks it on every admin request.
+const publicUser = (u) => ({ id: u.id, email: u.email, name: u.name, isAdmin: isAdminEmail(u.email) });
 
 // POST /api/auth/signup  { name, email, password }
 router.post('/signup', async (req, res) => {

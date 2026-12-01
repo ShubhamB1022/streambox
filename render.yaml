@@ -16,3 +16,5 @@ services:
         value: "22"
       - key: JWT_SECRET
         generateValue: true # Render creates a long random secret
+      - key: ADMIN_EMAILS
+        sync: false # Render asks you for the value (your admin email) in the dashboard

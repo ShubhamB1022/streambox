@@ -2,31 +2,45 @@
 
 A full-stack streaming app you can run, read, change and deploy:
 
-- **Frontend:** React 19 + Vite + React Router (browse rows, hero banner, search, video player, My List)
+- **Frontend:** React 19 + Vite + React Router, with a custom video player built on `hls.js`
 - **Backend:** Node.js + Express 5 REST API
-- **Auth:** sign up / sign in with bcrypt-hashed passwords and JWT tokens
+- **Auth:** sign up / sign in with bcrypt-hashed passwords and JWT tokens; admin role from server settings
 - **Data:** a JSON-file database (easy to swap for PostgreSQL later; see `docs/LEARNING.md`)
 - **Deployment:** one service that serves both API and website, via Render (`render.yaml`) or Docker (`Dockerfile`)
 
 > It's named StreamBox instead of Netflix on purpose: you can put it on your portfolio without using another company's brand.
 
+## Features
+
+| Feature | What it does |
+|---|---|
+| **Homepage** | Rotating featured banner with Play / More Info; rows for Continue Watching, Trending Now, Popular, Top Rated, Recently Added and each category; arrow buttons on desktop, swipe on mobile; hover cards; loading skeletons; navbar that turns solid on scroll and a hamburger menu on phones |
+| **Video player** | Play/pause, ±10 s, volume/mute, timeline with buffered bar, speed 0.5×–2×, full screen, buffering spinner, error screen with Retry. Quality, subtitle and audio-track menus appear when the stream offers them (HLS). Keyboard shortcuts below |
+| **Continue Watching** | Position saved every 10 s, on pause and on leaving; resumes where you left off; red progress bar on cards; ✕ removes a title; finished titles (95%+) drop off automatically |
+| **Details page** | Backdrop, poster, description, year, duration, genres, language, rating; Play/Resume, Trailer (pop-up player), + My List; "More Like This" |
+| **Admin dashboard** | `/admin` for accounts in `ADMIN_EMAILS`: totals and recent viewing activity; add / edit / delete movies; poster and backdrop upload; video and trailer URLs; feature on homepage; add / rename / delete categories (homepage rows). Every admin request is checked on the server |
+
+**Player shortcuts:** Space or K play/pause · ← / → (or J / L) seek 10 s · ↑ / ↓ volume · M mute · F full screen · Esc close menu.
+
 ## How it fits together
 
 ```
  Browser (React app)                          Express server (Node.js)
- ┌───────────────────────┐   fetch /api/...   ┌──────────────────────────────┐
- │ pages: Login, Browse, │ ─────────────────▶ │ /api/auth    signup/login/me │
- │ Search, MyList, Watch │   + JWT header     │ /api/titles  catalog, search │──▶ catalog.js (movies)
- │ AuthContext (user)    │ ◀───────────────── │ /api/my-list saved titles    │──▶ data/db.json (users, lists)
- └───────────────────────┘      JSON          └──────────────────────────────┘
-          ▲                                                 │
-          └────── in production Express also serves the built React files (client/dist)
- <video> tag streams the MP4 straight from the video host (CDN), not through our server
+ ┌───────────────────────┐   fetch /api/...   ┌───────────────────────────────────┐
+ │ pages: Browse, Title, │ ─────────────────▶ │ /api/auth      signup/login/me    │
+ │ Watch, Search, MyList,│   + JWT header     │ /api/titles    home rows, details │
+ │ Admin                 │ ◀───────────────── │ /api/progress  Continue Watching  │──▶ data/db.json
+ │ VideoPlayer (hls.js)  │      JSON          │ /api/my-list   saved titles       │    (users, lists, titles,
+ └───────────────────────┘                    │ /api/admin     admin only         │     categories, progress)
+          ▲                                   └───────────────────────────────────┘
+          │  in production Express also serves the built React files (client/dist),
+          │  /images (artwork in the repo) and /uploads (admin uploads)
+ <video> streams straight from the video host (CDN), not through our server
 ```
 
 ## Run it on your computer
 
-You need [Node.js](https://nodejs.org) 20 or newer.
+You need [Node.js](https://nodejs.org) 22 or newer.
 
 ```bash
 cd streambox
@@ -35,6 +49,8 @@ npm run dev        # starts API on :4000 and website on :5173
 ```
 
 Open http://localhost:5173, click **Sign up now**, create an account, and browse.
+
+**To become an admin locally:** copy `server/.env.example` to `server/.env`, set `ADMIN_EMAILS` to the email you signed up with, and restart `npm run dev`. An **Admin** link then appears in the navbar.
 
 To run it the way it runs in production (one server, built frontend):
 
@@ -51,51 +67,66 @@ streambox/
 ├── Dockerfile            container image for any host
 ├── render.yaml           one-file deployment to Render
 ├── server/               ── BACKEND ──
+│   ├── .env.example      settings template (copy to .env)
+│   ├── public/images/    CC-licensed posters and backdrops (see docs/CREDITS.md)
 │   └── src/
-│       ├── index.js      creates the Express app, mounts routes, serves React build
-│       ├── auth.js       JWT sign/verify + requireAuth middleware
-│       ├── db.js         JSON-file database helpers
-│       ├── catalog.js    the movies and home-page rows
-│       └── routes/       auth.js, titles.js, list.js: one file per resource
+│       ├── index.js      creates the Express app, mounts routes, serves images + React build
+│       ├── auth.js       JWT, requireAuth / optionalAuth / requireAdmin middleware
+│       ├── db.js         JSON-file database; adds new sections to older files automatically
+│       ├── catalog.js    seed data copied into the database on first start
+│       ├── content.js    shared helpers: similar titles, view counts, Continue Watching
+│       └── routes/       auth, titles, progress, list, admin: one file per resource
 ├── client/               ── FRONTEND ──
-│   ├── vite.config.js    dev server + proxy of /api to :4000
+│   ├── vite.config.js    dev server + proxy of /api, /images, /uploads to :4000
 │   └── src/
-│       ├── main.jsx      mounts React, router, auth provider
-│       ├── App.jsx       routes + "must be logged in" guard
-│       ├── api.js        fetch wrapper that attaches the token
+│       ├── App.jsx       routes + login and admin guards
+│       ├── api.js        fetch wrapper: token, errors, uploads, session expiry
 │       ├── AuthContext.jsx  global logged-in user state
-│       ├── components/   Navbar, Hero, Row, TitleCard
-│       └── pages/        Login, Browse, Search, MyList, Watch
+│       ├── components/   Navbar, Hero, Row, TitleCard, VideoPlayer, TrailerModal, Skeleton, Toast, Footer
+│       └── pages/        Login, Browse, TitleDetails, Watch, Search, MyList, NotFound, admin/
 └── docs/
     ├── LEARNING.md       how every piece works + what to build next
-    └── DEPLOYMENT.md     putting it on the internet, step by step
+    ├── DEPLOYMENT.md     putting it on the internet, step by step
+    └── CREDITS.md        licences for the films, artwork and streams
 ```
 
 ## API reference
 
-| Method | Path | Login? | What it does |
-|---|---|---|---|
-| GET | `/api/health` | no | Health check for the hosting platform |
-| POST | `/api/auth/signup` | no | `{name,email,password}` → `{token,user}` |
-| POST | `/api/auth/login` | no | `{email,password}` → `{token,user}` |
-| GET | `/api/auth/me` | yes | The current user |
-| GET | `/api/titles?q=` | no | All titles, or search by title/genre |
-| GET | `/api/titles/home` | no | Featured title + rows for the home page |
-| GET | `/api/titles/:id` | no | One title's details |
-| GET | `/api/titles/:id/play` | yes | The video URL |
-| GET | `/api/my-list` | yes | Your saved titles |
-| POST | `/api/my-list/:id` | yes | Add to My List |
-| DELETE | `/api/my-list/:id` | yes | Remove from My List |
+"Login" = send the header `Authorization: Bearer <token>`. "Admin" = login + email listed in `ADMIN_EMAILS`.
 
-"Login? yes" means send the header `Authorization: Bearer <token>`.
+| Method | Path | Access | What it does |
+|---|---|---|---|
+| GET | `/api/health` | public | Health check for the hosting platform |
+| POST | `/api/auth/signup` | public | `{name,email,password}` → `{token,user}` |
+| POST | `/api/auth/login` | public | `{email,password}` → `{token,user}` |
+| GET | `/api/auth/me` | login | The current user (includes `isAdmin`) |
+| GET | `/api/titles?q=` | public | All titles, or search by title, genre or language |
+| GET | `/api/titles/home` | public (+login) | Featured titles and homepage rows; with login also `continueWatching` |
+| GET | `/api/titles/:id` | public (+login) | Details + `similar`; with login also `inMyList` and `progress` |
+| GET | `/api/titles/:id/play` | login | `{videoUrl, startAt}` (startAt = where to resume) |
+| GET | `/api/progress` | login | Your Continue Watching list |
+| PUT | `/api/progress/:id` | login | `{position, duration}` in seconds → save progress |
+| DELETE | `/api/progress/:id` | login | Remove from Continue Watching |
+| GET | `/api/my-list` | login | Your saved titles |
+| POST / DELETE | `/api/my-list/:id` | login | Add to / remove from My List |
+| GET | `/api/admin/stats` | admin | Totals + recent activity |
+| GET / POST | `/api/admin/titles` | admin | List all (with video URLs) / add a movie |
+| GET / PUT / DELETE | `/api/admin/titles/:id` | admin | Read / edit / delete a movie |
+| PATCH | `/api/admin/titles/:id/featured` | admin | `{featured: true\|false}` |
+| GET / POST | `/api/admin/categories` | admin | List / add a category |
+| PUT / DELETE | `/api/admin/categories/:key` | admin | Rename / delete a category |
+| POST | `/api/admin/uploads` | admin | Raw JPEG/PNG/WebP body (max 5 MB) → `{url}` |
 
 ## Environment variables
 
+Set them in `server/.env` locally (see `server/.env.example`) and in your host's settings in production.
+
 | Name | Default | Purpose |
 |---|---|---|
-| `PORT` | `4000` | Port the server listens on (hosts set this for you) |
+| `ADMIN_EMAILS` | none | Comma-separated emails that get admin rights |
 | `JWT_SECRET` | dev value | Secret that signs login tokens. **Required in production.** |
-| `DB_PATH` | `server/data/db.json` | Where the JSON database file lives |
-| `NODE_ENV` | — | Set to `production` when deployed |
+| `DB_PATH` | `server/data/db.json` | Where the JSON database lives; uploads go in an `uploads/` folder next to it |
+| `PORT` | `4000` | Port the server listens on (hosts set this for you) |
+| `NODE_ENV` | none | Set to `production` when deployed |
 
 Next: read [docs/LEARNING.md](docs/LEARNING.md), then [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).

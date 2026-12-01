@@ -35,7 +35,7 @@ They talk over **HTTP**. The browser sends a request (`GET /api/titles/home`) an
 - Trade-off to know for interviews: tokens in `localStorage` are simple but readable by any script on the page (XSS risk). The alternative is an `httpOnly` cookie, which scripts can't read but which needs CSRF protection.
 
 ### `db.js`: the database
-Each request loads the whole JSON file, changes it, and writes it back. Fine for learning; breaks down with many users or more than one server (two requests at once can overwrite each other). See section 6 for moving to PostgreSQL.
+Each request loads the whole JSON file, changes it, and writes it back. Fine for learning; breaks down with many users or more than one server (two requests at once can overwrite each other). See section 7 for moving to PostgreSQL.
 
 ### `routes/titles.js` and `routes/list.js`
 - `/titles/home` returns everything the home page needs in **one** request instead of one per row.
@@ -59,37 +59,58 @@ A **component** is a function that returns JSX (HTML-like syntax). **Props** are
   if (!data) return <p>Loading…</p>;
   ```
 - `pages/Search.jsx`: keeps the query in the URL (`?q=`) and **debounces** with `setTimeout`, so typing "comedy" makes one request instead of six.
-- `pages/Watch.jsx`: `Promise.all` runs three requests in parallel. The `<video>` element streams the file directly from the video host using HTTP range requests, so our server never carries video traffic.
+- `pages/Watch.jsx`: loads the title and its video URL together with `Promise.all`, then hands them to the player and saves progress. The video streams directly from the video host, so our server never carries video traffic.
 
 ### `vite.config.js`: the dev proxy
-In development the site runs on `:5173` and the API on `:4000`. The proxy forwards `/api` calls so the browser sees one origin and you don't need CORS. In production Express serves both, so the same relative URLs keep working. That's why `api.js` never hard-codes a host.
+In development the site runs on `:5173` and the API on `:4000`. The proxy forwards `/api`, `/images` and `/uploads` so the browser sees one origin and you don't need CORS. In production Express serves both, so the same relative URLs keep working. That's why `api.js` never hard-codes a host.
 
-## 4. How real Netflix differs (good interview material)
+## 4. How the bigger features work
+
+### The video player (`components/VideoPlayer.jsx`)
+- **HLS** splits a video into small chunks at several qualities, listed in a `.m3u8` playlist. Browsers can't read these on their own, so `hls.js` downloads the chunks and feeds them to the `<video>` element. It also tells us the available qualities, subtitle tracks and audio tracks, which become the settings menu.
+- `import('hls.js')` is a **dynamic import**: the 600 kB library is only downloaded when an HLS video plays. Open DevTools → Network and watch it appear only on the Watch page.
+- The custom controls just call the video element's own API: `video.play()`, `video.currentTime = 30`, `video.playbackRate = 1.5`, `element.requestFullscreen()`. React state mirrors the video's events (`timeupdate`, `waiting`, `ended`…) so the UI stays in sync.
+- Keyboard shortcuts are one `keydown` listener on `window`, removed again when the player unmounts (the function returned from `useEffect`).
+
+### Continue Watching (`routes/progress.js`, `pages/Watch.jsx`)
+- The browser reports the position (`PUT /api/progress/:id`) every 10 s of playback, on pause, and when you leave. Leaving uses `fetch(..., { keepalive: true })`, which lets the request finish even while the page closes.
+- A subtle bug this avoids: when a video starts, the first position report can be 0:00, *before* the player has jumped to your saved spot. Saving that would erase your progress, so `Watch.jsx` ignores reports until playback reaches the resume point.
+- The user id always comes from the verified token (`req.userId`), never from the request body, so nobody can read or change someone else's progress.
+- "Trending" and "Popular" are calculated from these same progress records (`content.js` → `viewCounts`), so they need no extra storage.
+
+### Admin (`routes/admin.js`, `pages/admin/`)
+- **Authentication** asks who you are (the token). **Authorization** asks what you may do (admin or not). `requireAdmin` does both on the server for every admin route. The React `AdminOnly` guard only hides pages, because anyone can call the API directly with `curl`.
+- **Validate on the server.** `validateTitle` checks every field and returns per-field messages, which the form shows next to each input. It also rejects `javascript:` links, which would otherwise run code in visitors' browsers.
+- **Uploads** are checked by their first bytes ("magic numbers"), not only by the name or type the browser claims, and get a random file name so they can't overwrite each other.
+
+### Upgrading an existing database (`db.js` → `upgrade`)
+New sections (`titles`, `categories`, `progress`) are added to an older `db.json` the first time the new code reads it, without touching existing users or lists. This is a tiny version of what database **migrations** do.
+
+## 5. How real Netflix differs (good interview material)
 
 | Concern | StreamBox | Netflix-scale |
 |---|---|---|
-| Video delivery | One MP4 file from a public host | Video **transcoded** into many bitrates, split into chunks (**HLS/DASH**), served from a **CDN**. The player switches quality as bandwidth changes (adaptive bitrate). |
+| Video delivery | HLS test streams and MP4 files from public hosts; quality chosen by `hls.js` | Every title **transcoded** in-house into many bitrates and codecs, served from Netflix's own **CDN** (Open Connect) inside internet providers' networks |
 | Content protection | Login check before giving the URL | Signed expiring URLs + **DRM** (Widevine/FairPlay) |
 | Data | JSON file | Many databases (Cassandra, MySQL), caches (EVCache/Redis) |
 | Architecture | One server | Hundreds of **microservices** behind an API gateway |
 | Recommendations | Hand-made rows | Machine-learning ranking per user |
 | Reliability | One instance | Many regions, autoscaling, chaos testing |
 
-## 5. Exercises: build these yourself, in this order
+## 6. Exercises: build these yourself, in this order
 
-Each one teaches a new skill. Try first, then compare with how others do it.
+Each one teaches a new skill. Try first, then compare with how others do it. (The details page, Continue Watching, the HLS player and the admin dashboard started life on this list; read their code in section 4 once you've tried a version yourself.)
 
-1. **Title details modal:** clicking a card opens a popup with the synopsis and Play/My List buttons. *(React state, conditional rendering)*
-2. **Continue Watching:** save the video's `currentTime` every few seconds (`onTimeUpdate`) to a new `POST /api/progress/:id` and show a "Continue Watching" row. *(new API route, new data shape)*
-3. **Profiles:** several profiles per account ("Kids", "Mum"), each with its own list. *(data modelling)*
-4. **Move to PostgreSQL** (next section). *(SQL, real databases)*
-5. **Tests:** API tests with `vitest` + `supertest`; component tests with React Testing Library. *(testing)*
-6. **CI:** a GitHub Actions workflow that runs the tests on every push. *(automation)*
-7. **Admin page:** an `isAdmin` flag and a form to add titles and upload videos to S3 or Cloudinary. *(roles, file uploads, cloud storage)*
-8. **Real streaming:** convert an MP4 to HLS with `ffmpeg` and play it with `hls.js`. *(how video streaming really works)*
-9. **Security hardening:** add `helmet`, rate-limit `/api/auth` with `express-rate-limit`, and move the token to an `httpOnly` cookie. *(security)*
+1. **Skip Intro button:** add an optional `introEnd` (seconds) to titles and the admin form; show "Skip Intro" while `currentTime < introEnd`. *(extending a data model end to end)*
+2. **Profiles:** several profiles per account ("Kids", "Mum"), each with its own list and progress. *(data modelling)*
+3. **Move to PostgreSQL** (next section). *(SQL, real databases)*
+4. **Tests:** API tests with `vitest` + `supertest`; component tests with React Testing Library. *(testing)*
+5. **CI:** a GitHub Actions workflow that runs the tests on every push. *(automation)*
+6. **Cloud uploads:** send admin uploads to Cloudinary or S3 instead of the server's disk, so they survive redeploys. *(cloud storage)*
+7. **Your own HLS:** convert an MP4 to HLS at three qualities with `ffmpeg`, host it, and add it in the admin dashboard. *(how video streaming really works)*
+8. **Security hardening:** add `helmet`, rate-limit `/api/auth` with `express-rate-limit`, and move the token to an `httpOnly` cookie. *(security)*
 
-## 6. Upgrading the database to PostgreSQL
+## 7. Upgrading the database to PostgreSQL
 
 1. Create a free Postgres database (Render, Neon or Supabase all have free tiers) and copy its connection URL.
 2. `npm install pg --prefix server`, add `DATABASE_URL` as an environment variable.
@@ -111,7 +132,7 @@ Each one teaches a new skill. Try first, then compare with how others do it.
 
 Notice that only the route files change. The frontend doesn't know or care what database you use, because it only sees the API. That separation is the point of having an API.
 
-## 7. A roadmap to "full-stack developer"
+## 8. A roadmap to "full-stack developer"
 
 1. **Foundations:** HTML, CSS (flexbox, grid), JavaScript (async/await, array methods), Git and GitHub.
 2. **Frontend:** React (this project), then TypeScript, then a framework like Next.js.

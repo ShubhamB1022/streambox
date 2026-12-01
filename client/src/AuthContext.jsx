@@ -17,6 +17,13 @@ export function AuthProvider({ children }) {
       .finally(() => setLoading(false));
   }, []);
 
+  // api.js fires this when the server rejects our token mid-session.
+  useEffect(() => {
+    const onExpired = () => setUser(null);
+    window.addEventListener('streambox:session-expired', onExpired);
+    return () => window.removeEventListener('streambox:session-expired', onExpired);
+  }, []);
+
   // mode is 'login' or 'signup'
   async function authenticate(mode, form) {
     const d = await api(`/auth/${mode}`, { method: 'POST', body: form });

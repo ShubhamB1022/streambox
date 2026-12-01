@@ -33,9 +33,17 @@ git push ──▶ GitHub ──▶ host pulls code ──▶ build:  npm ci + v
 
 From now on, every `git push` to `main` redeploys automatically. That's **continuous deployment**.
 
+### Giving yourself admin access on the live site
+
+1. On the live site, **sign up** with the email you want to be the admin.
+2. In Render, open the `streambox` service → **Environment** → add `ADMIN_EMAILS` with that email (several: separate with commas) → **Save changes**. Render restarts the service.
+3. Log in again: an **Admin** link appears in the navbar.
+
+Admin rights come only from this setting, never from anything a user can type into the site.
+
 **Free-tier caveats, and why they matter:**
 - The service sleeps after ~15 minutes without traffic; the next visit takes ~30 to 60 seconds to wake it.
-- **The disk is temporary.** `server/data/db.json` (accounts and My Lists) is wiped on every redeploy or restart. For anything you want to keep, move to PostgreSQL (`docs/LEARNING.md` section 6). Render, Neon and Supabase all offer free Postgres. Alternatively, a paid Render plan can attach a persistent disk: mount it at `/var/data` and set `DB_PATH=/var/data/db.json`.
+- **The disk is temporary.** `server/data/db.json` (accounts, My Lists, watch progress, admin edits) and uploaded posters are wiped on every redeploy or restart; the catalog then starts again from the built-in seed titles. The CC-licensed artwork in `server/public/images` is part of the code, so it always survives. For anything you want to keep, move to PostgreSQL (`docs/LEARNING.md` section 7). Render, Neon and Supabase all offer free Postgres. Alternatively, a paid Render plan can attach a persistent disk: mount it at `/var/data` and set `DB_PATH=/var/data/db.json`.
 
 ## Option B: Docker (works on any host)
 
