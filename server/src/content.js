@@ -1,10 +1,12 @@
-// Helpers for reading the catalog and viewing activity out of the database.
+// Catalog logic shared by every storage backend (JSON file or PostgreSQL).
+// These are plain functions over arrays/objects: they don't know where data is stored,
+// which keeps them easy to test and lets both stores reuse them.
 
 // What we send in lists and details: everything except the video URL, which is only
 // handed out to logged-in viewers by GET /api/titles/:id/play.
 export const summary = ({ video, ...rest }) => rest;
 
-export const findTitle = (db, id) => db.titles.find((t) => t.id === id);
+export const byId = (titles, id) => titles.find((t) => t.id === id);
 
 // A title counts as "in progress" (Continue Watching) once a viewer passed the first
 // few seconds and hasn't reached the end (completed is set at 95%).
@@ -17,37 +19,25 @@ export const withPercent = (p) => ({
   percent: p.duration ? Math.min(100, Math.round((p.position / p.duration) * 100)) : 0,
 });
 
-// How many different viewers played each title (optionally only since a given time).
-// Every saved progress record is one viewer-title pair, so this needs no extra storage.
-export function viewCounts(db, sinceMs = 0) {
-  const counts = {};
-  for (const perUser of Object.values(db.progress)) {
-    for (const [titleId, p] of Object.entries(perUser)) {
-      if (Date.parse(p.updatedAt) >= sinceMs) counts[titleId] = (counts[titleId] ?? 0) + 1;
-    }
-  }
-  return counts;
-}
-
 // The viewer's partially watched titles, most recently watched first.
-export function continueWatching(db, userId) {
-  const mine = db.progress[userId] ?? {};
-  return Object.entries(mine)
+// progress: { [titleId]: { position, duration, completed, updatedAt } }
+export function continueWatching(titles, progress) {
+  return Object.entries(progress)
     .filter(([, p]) => isInProgress(p))
     .sort(([, a], [, b]) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
     .map(([id, p]) => {
-      const title = findTitle(db, id);
+      const title = byId(titles, id);
       return title && { ...summary(title), progress: withPercent(p) };
     })
     .filter(Boolean);
 }
 
 // "More Like This": titles sharing genres (worth 2) or categories (worth 1).
-export function similarTitles(db, title, limit = 12) {
+export function similarTitles(titles, title, limit = 12) {
   const score = (t) =>
     t.genres.filter((g) => title.genres.includes(g)).length * 2 +
     t.categories.filter((c) => title.categories.includes(c)).length;
-  return db.titles
+  return titles
     .filter((t) => t.id !== title.id)
     .map((t) => ({ t, s: score(t) }))
     .filter(({ s }) => s > 0)
@@ -63,27 +53,25 @@ export function similarTitles(db, title, limit = 12) {
 //  2. Every unwatched title is scored by how well its genres/categories match those
 //     weights, with the rating as a small bonus.
 // Plain arithmetic, no machine learning: easy to explain, test and tune.
-export function recommendations(db, userId, limit = 12) {
-  const mine = db.progress[userId] ?? {};
-  const listIds = db.lists[userId] ?? [];
+export function recommendations(titles, progress, listIds, limit = 12) {
   const genreWeight = {};
   const categoryWeight = {};
   const add = (title, w) => {
     for (const g of title.genres) genreWeight[g] = (genreWeight[g] ?? 0) + w;
     for (const c of title.categories) categoryWeight[c] = (categoryWeight[c] ?? 0) + w / 2;
   };
-  for (const [id, p] of Object.entries(mine)) {
-    const t = findTitle(db, id);
+  for (const [id, p] of Object.entries(progress)) {
+    const t = byId(titles, id);
     if (t) add(t, p.completed ? 1 : Math.max(0.3, p.position / p.duration));
   }
   for (const id of listIds) {
-    const t = findTitle(db, id);
+    const t = byId(titles, id);
     if (t) add(t, 0.5);
   }
   if (!Object.keys(genreWeight).length) return []; // no activity yet: no row
 
-  const seen = new Set([...Object.keys(mine), ...listIds]);
-  return db.titles
+  const seen = new Set([...Object.keys(progress), ...listIds]);
+  return titles
     .filter((t) => !seen.has(t.id))
     .map((t) => ({
       t,
@@ -102,7 +90,7 @@ const decadeOf = (year) => `${Math.floor(year / 10) * 10}s`;
 
 // Filters + sorting + pagination for the Search page. All filters are optional.
 // Returns facets (the values available for each filter) so the page can build its menus.
-export function searchTitles(db, { q = '', genre = '', language = '', decade = '', sort = 'relevance', page = 1, limit = 24 }) {
+export function searchTitles(titles, { q = '', genre = '', language = '', decade = '', sort = 'relevance', page = 1, limit = 24 }) {
   const query = q.trim().toLowerCase();
   const matchText = (t) =>
     !query ||
@@ -111,7 +99,7 @@ export function searchTitles(db, { q = '', genre = '', language = '', decade = '
     (t.director ?? '').toLowerCase().includes(query) ||
     (t.cast ?? []).some((c) => c.toLowerCase().includes(query));
 
-  let items = db.titles.filter((t) =>
+  let items = titles.filter((t) =>
     matchText(t) &&
     (!genre || t.genres.includes(genre)) &&
     (!language || t.language === language) &&
@@ -140,9 +128,9 @@ export function searchTitles(db, { q = '', genre = '', language = '', decade = '
     page,
     pages,
     facets: {
-      genres: uniqueSorted(db.titles.flatMap((t) => t.genres)),
-      languages: uniqueSorted(db.titles.map((t) => t.language)),
-      decades: uniqueSorted(db.titles.map((t) => decadeOf(t.year))).reverse(),
+      genres: uniqueSorted(titles.flatMap((t) => t.genres)),
+      languages: uniqueSorted(titles.map((t) => t.language)),
+      decades: uniqueSorted(titles.map((t) => decadeOf(t.year))).reverse(),
     },
   };
 }

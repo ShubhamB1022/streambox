@@ -18,3 +18,5 @@ services:
         generateValue: true # Render creates a long random secret
       - key: ADMIN_EMAILS
         sync: false # Render asks you for the value (your admin email) in the dashboard
+      - key: DATABASE_URL
+        sync: false # your PostgreSQL connection string (e.g. from neon.tech); never commit it

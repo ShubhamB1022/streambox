@@ -5,7 +5,7 @@ A full-stack streaming app you can run, read, change and deploy:
 - **Frontend:** React 19 + Vite + React Router, with a custom video player built on `hls.js`
 - **Backend:** Node.js + Express 5 REST API
 - **Auth:** sign up / sign in with bcrypt-hashed passwords and JWT tokens; admin role from server settings
-- **Data:** a JSON-file database (easy to swap for PostgreSQL later; see `docs/LEARNING.md`)
+- **Data:** PostgreSQL in production (data survives deploys), or a zero-setup JSON file for local development; see `docs/POSTGRES.md`
 - **Deployment:** one service that serves both API and website, via Render (`render.yaml`) or Docker (`Dockerfile`)
 
 > It's named StreamBox instead of Netflix on purpose: you can put it on your portfolio without using another company's brand.
@@ -73,12 +73,14 @@ streambox/
 ├── server/               ── BACKEND ──
 │   ├── .env.example      settings template (copy to .env)
 │   ├── public/images/    CC-licensed posters and backdrops (see docs/CREDITS.md)
+│   ├── scripts/          import-json.js: copy a JSON database into PostgreSQL safely
 │   └── src/
 │       ├── index.js      creates the Express app, mounts routes, serves images + React build
 │       ├── auth.js       JWT (with revocable token versions), requireAuth / optionalAuth / requireAdmin
 │       ├── rateLimit.js  small in-memory rate limiter for sign-in, sign-up, password changes
 │       ├── avatars.js    the allowed avatar ids
-│       ├── db.js         JSON-file database; adds new sections to older files automatically
+│       ├── store/        storage backends with one shared interface: postgres.js (when DATABASE_URL is set), json.js
+│       ├── db.js         the JSON file itself; adds new sections to older files automatically
 │       ├── catalog.js    seed data copied into the database on first start
 │       ├── content.js    shared helpers: similar titles, view counts, Continue Watching, recommendations, search
 │       └── routes/       auth, titles, progress, list, admin: one file per resource
@@ -137,6 +139,7 @@ Set them in `server/.env` locally (see `server/.env.example`) and in your host's
 
 | Name | Default | Purpose |
 |---|---|---|
+| `DATABASE_URL` | none | PostgreSQL connection string. Set: data is stored in PostgreSQL. Unset: the JSON file is used |
 | `ADMIN_EMAILS` | none | Comma-separated emails that get admin rights |
 | `JWT_SECRET` | dev value | Secret that signs login tokens. **Required in production.** |
 | `DB_PATH` | `server/data/db.json` | Where the JSON database lives; uploads go in an `uploads/` folder next to it |

@@ -35,7 +35,7 @@ They talk over **HTTP**. The browser sends a request (`GET /api/titles/home`) an
 - Trade-off to know for interviews: tokens in `localStorage` are simple but readable by any script on the page (XSS risk). The alternative is an `httpOnly` cookie, which scripts can't read but which needs CSRF protection.
 
 ### `db.js`: the database
-Each request loads the whole JSON file, changes it, and writes it back. Fine for learning; breaks down with many users or more than one server (two requests at once can overwrite each other). See section 7 for moving to PostgreSQL.
+Each request loads the whole JSON file, changes it, and writes it back. Fine for learning; breaks down with many users or more than one server (two requests at once can overwrite each other). Section 7 shows how the PostgreSQL version fixes this.
 
 ### `routes/titles.js` and `routes/list.js`
 - `/titles/home` returns everything the home page needs in **one** request instead of one per row.
@@ -107,7 +107,7 @@ New sections (`titles`, `categories`, `progress`) are added to an older `db.json
 |---|---|---|
 | Video delivery | HLS test streams and MP4 files from public hosts; quality chosen by `hls.js` | Every title **transcoded** in-house into many bitrates and codecs, served from Netflix's own **CDN** (Open Connect) inside internet providers' networks |
 | Content protection | Login check before giving the URL | Signed expiring URLs + **DRM** (Widevine/FairPlay) |
-| Data | JSON file | Many databases (Cassandra, MySQL), caches (EVCache/Redis) |
+| Data | One PostgreSQL database (JSON file for local development) | Many databases (Cassandra, MySQL), caches (EVCache/Redis) |
 | Architecture | One server | Hundreds of **microservices** behind an API gateway |
 | Recommendations | Hand-made rows | Machine-learning ranking per user |
 | Reliability | One instance | Many regions, autoscaling, chaos testing |
@@ -118,36 +118,25 @@ Each one teaches a new skill. Try first, then compare with how others do it. (Th
 
 1. **Skip Intro button:** add an optional `introEnd` (seconds) to titles and the admin form; show "Skip Intro" while `currentTime < introEnd`. *(extending a data model end to end)*
 2. **Profiles:** several profiles per account ("Kids", "Mum"), each with its own list and progress. *(data modelling)*
-3. **Move to PostgreSQL** (next section). *(SQL, real databases)*
+3. **Add a migration:** a `ratings` table so viewers can rate titles (thumbs up/down), plus migration 2 in `store/postgres.js`. *(SQL, schema changes)*
 4. **Tests:** API tests with `vitest` + `supertest`; component tests with React Testing Library. *(testing)*
 5. **CI:** a GitHub Actions workflow that runs the tests on every push. *(automation)*
 6. **Cloud uploads:** send admin uploads to Cloudinary or S3 instead of the server's disk, so they survive redeploys. *(cloud storage)*
 7. **Your own HLS:** convert an MP4 to HLS at three qualities with `ffmpeg`, host it, and add it in the admin dashboard. *(how video streaming really works)*
 8. **Security hardening:** add `helmet`, rate-limit `/api/auth` with `express-rate-limit`, and move the token to an `httpOnly` cookie. *(security)*
 
-## 7. Upgrading the database to PostgreSQL
+## 7. How StreamBox uses PostgreSQL
 
-1. Create a free Postgres database (Render, Neon or Supabase all have free tiers) and copy its connection URL.
-2. `npm install pg --prefix server`, add `DATABASE_URL` as an environment variable.
-3. Create tables:
-   ```sql
-   CREATE TABLE users (
-     id UUID PRIMARY KEY, name TEXT NOT NULL,
-     email TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL
-   );
-   CREATE TABLE my_list (
-     user_id UUID REFERENCES users(id) ON DELETE CASCADE,
-     title_id TEXT NOT NULL, added_at TIMESTAMPTZ DEFAULT now(),
-     PRIMARY KEY (user_id, title_id)
-   );
-   ```
-4. Replace `loadDb()/saveDb()` calls in the routes with queries, e.g.
-   `await pool.query('SELECT * FROM users WHERE email = $1', [email])`.
-   Always use `$1` placeholders, never string concatenation: that's how you prevent **SQL injection**.
+StreamBox started on a JSON file and now also runs on PostgreSQL; `docs/POSTGRES.md` has the full schema. The ideas worth learning from the switch:
 
-StreamBox's full schema and migration plan are in `docs/POSTGRES.md`.
+1. **Repository pattern** (`server/src/store/`): the routes call functions like `store.saveProgress(...)` instead of touching storage directly. Two implementations (JSON and PostgreSQL) share one interface, chosen by `DATABASE_URL`. Swapping the database didn't change a single API response.
+2. **Migrations:** schema changes are numbered SQL steps that run once, in order, inside a transaction. You never edit an old migration; you add a new one.
+3. **Constraints do the hard work:** `UNIQUE (email)` makes duplicate sign-ups impossible even at the same instant; `ON DELETE CASCADE` removes a deleted user's list and progress automatically; `CHECK` rejects a rating of 11.
+4. **Upsert:** `INSERT … ON CONFLICT (user_id, title_id) DO UPDATE` saves progress whether or not a row exists yet, in one atomic statement.
+5. **Placeholders, never string building:** `pool.query('SELECT * FROM users WHERE email = $1', [email])`. That's how SQL injection is prevented.
+6. **Transactions:** `BEGIN … COMMIT`, or `ROLLBACK` on error, so the import script copies everything or nothing.
 
-Notice that only the route files change. The frontend doesn't know or care what database you use, because it only sees the API. That separation is the point of having an API.
+Notice that the frontend didn't change at all. It only sees the API, not the database. That separation is the point of having an API.
 
 ## 8. A roadmap to "full-stack developer"
 

@@ -5,7 +5,7 @@ import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { UPLOAD_DIR } from './db.js';
+import store from './store/index.js';
 import authRoutes from './routes/auth.js';
 import titleRoutes from './routes/titles.js';
 import listRoutes from './routes/list.js';
@@ -45,7 +45,14 @@ app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
 // fallthrough:false makes a missing image a real 404 instead of the React page.
 const IMAGE_CACHE = { maxAge: '7d' };
 app.use('/images', express.static(path.join(__dirname, '..', 'public', 'images'), { ...IMAGE_CACHE, fallthrough: false }));
-app.use('/uploads', express.static(UPLOAD_DIR, { ...IMAGE_CACHE, fallthrough: false }));
+// Uploads come from the store: files on disk (JSON mode) or the uploads table (PostgreSQL).
+// Upload names are random ids we generated, so they never change: cache them for a week.
+app.get('/uploads/:name', async (req, res) => {
+  if (!/^[0-9a-f-]{36}\.(jpg|png|webp)$/.test(req.params.name)) return res.status(404).json({ error: 'Not found' });
+  const file = await store.getUpload(req.params.name);
+  if (!file) return res.status(404).json({ error: 'Not found' });
+  res.set({ 'Content-Type': file.mime, 'Cache-Control': 'public, max-age=604800' }).send(file.data);
+});
 
 // ---- Serve the React build (production) ----
 const clientDist = path.join(__dirname, '..', '..', 'client', 'dist');
@@ -77,5 +84,23 @@ app.use((err, req, res, next) => {
   res.status(500).json({ error: 'Something went wrong on the server' });
 });
 
+// Prepare the database (create/upgrade tables) BEFORE accepting requests. If that
+// fails, stop: Render then keeps the previous version running instead of a broken one.
 const PORT = process.env.PORT || 4000;
-app.listen(PORT, () => console.log(`StreamBox API listening on http://localhost:${PORT}`));
+try {
+  await store.init();
+} catch (err) {
+  // Connection failures can arrive as an AggregateError with an empty message; show
+  // the first real cause (e.g. "ECONNREFUSED" or "password authentication failed").
+  // The connection string itself is never printed, since it contains the password.
+  const cause = err.errors?.[0] ?? err;
+  console.error('Could not prepare the database:', cause.message || cause.code || String(cause));
+  process.exit(1);
+}
+const server = app.listen(PORT, () => console.log(`StreamBox API listening on http://localhost:${PORT} (storage: ${store.kind})`));
+
+// On shutdown (Render sends SIGTERM before replacing the server), finish open requests
+// and close database connections cleanly.
+for (const signal of ['SIGTERM', 'SIGINT']) {
+  process.on(signal, () => server.close(() => store.close().finally(() => process.exit(0))));
+}

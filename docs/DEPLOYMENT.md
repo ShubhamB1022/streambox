@@ -41,11 +41,19 @@ From now on, every `git push` to `main` redeploys automatically. That's **contin
 
 Admin rights come only from this setting, never from anything a user can type into the site.
 
-> **Before you push changes:** every deploy on the free plan starts with an empty disk, so live accounts, My Lists, watch progress, admin edits and uploaded posters are erased. Moving to PostgreSQL (`docs/POSTGRES.md`) fixes this permanently.
+### Keeping data between deploys: PostgreSQL
+
+Without a database, every deploy on the free plan starts with an empty disk and live data is erased. With PostgreSQL it isn't:
+
+1. Create a free PostgreSQL database, for example at [neon.tech](https://neon.tech), and copy its connection string.
+2. Render → `streambox` → **Environment** → add `DATABASE_URL` with that string → **Save**.
+3. Deploy. The logs should show `Database migration 1 applied` (first time) and `storage: postgres`.
+
+Details, schema and importing old data: `docs/POSTGRES.md`. Keep the connection string secret: only in Render's settings and your local `server/.env`, never in Git.
 
 **Free-tier caveats, and why they matter:**
 - The service sleeps after ~15 minutes without traffic; the next visit takes ~30 to 60 seconds to wake it.
-- **The disk is temporary.** `server/data/db.json` (accounts, My Lists, watch progress, admin edits) and uploaded posters are wiped on every redeploy or restart; the catalog then starts again from the built-in seed titles. The CC-licensed artwork in `server/public/images` is part of the code, so it always survives. For anything you want to keep, move to PostgreSQL (`docs/LEARNING.md` section 7). Render, Neon and Supabase all offer free Postgres. Alternatively, a paid Render plan can attach a persistent disk: mount it at `/var/data` and set `DB_PATH=/var/data/db.json`.
+- **The disk is temporary.** Without `DATABASE_URL`, `server/data/db.json` (accounts, My Lists, watch progress, admin edits) and uploaded posters are wiped on every redeploy or restart. With PostgreSQL configured, everything (uploads included) lives in the database and survives. The CC-licensed artwork in `server/public/images` is part of the code, so it always survives.
 
 ## Option B: Docker (works on any host)
 

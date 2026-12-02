@@ -1,110 +1,68 @@
-# Moving StreamBox to PostgreSQL: design and migration plan
+# PostgreSQL in StreamBox
 
-**Status: designed, not built yet.** Building it needs a PostgreSQL connection string (see "What you need to provide").
+StreamBox stores its data in **PostgreSQL** when the `DATABASE_URL` environment variable is set. Without it, it falls back to the JSON file (`server/data/db.json`), which is handy for local development with zero setup.
 
-## Why move
-
-| Problem today (JSON file) | With PostgreSQL |
+| Problem with the JSON file | With PostgreSQL |
 |---|---|
-| Render's free disk is wiped on every deploy and restart: accounts, My Lists, watch progress, admin edits and uploaded posters disappear | The database lives outside the web server, so restarts and deploys don't touch it |
-| Every request reads and rewrites the whole file | Each request reads or changes only the rows it needs, using indexes |
+| Render's free disk is wiped on every deploy and restart: accounts, My Lists, watch progress, admin edits and uploaded posters disappear | The database lives outside the web server, so deploys and restarts don't touch it |
+| Every request reads and rewrites the whole file | Each request reads or changes only the rows it needs |
 | Two writes at the same moment can overwrite each other | Transactions and constraints keep data consistent |
 | Only one server can run | Several servers can share one database |
 
-## Schema
+## How the code is organised
 
-```sql
-CREATE TABLE users (
-  id             UUID PRIMARY KEY,
-  email          TEXT NOT NULL UNIQUE,              -- stored lower-case
-  name           TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 40),
-  password_hash  TEXT NOT NULL,
-  avatar         TEXT NOT NULL DEFAULT 'blue',
-  token_version  INTEGER NOT NULL DEFAULT 0,        -- bumped to revoke all sessions
-  created_at     TIMESTAMPTZ                        -- NULL for accounts made before it was recorded
-);
-
-CREATE TABLE categories (
-  key   TEXT PRIMARY KEY,
-  title TEXT NOT NULL UNIQUE
-);
-
-CREATE TABLE titles (
-  id         TEXT PRIMARY KEY,                      -- the URL slug, e.g. 'tears-of-steel'
-  title      TEXT NOT NULL,
-  synopsis   TEXT NOT NULL,
-  year       SMALLINT NOT NULL,
-  duration   TEXT NOT NULL,
-  maturity   TEXT NOT NULL CHECK (maturity IN ('All','7+','13+','16+','18+')),
-  language   TEXT NOT NULL,
-  rating     NUMERIC(3,1) NOT NULL CHECK (rating BETWEEN 0 AND 10),
-  genres     TEXT[] NOT NULL,
-  cast_names TEXT[] NOT NULL DEFAULT '{}',
-  director   TEXT,
-  video      TEXT NOT NULL,
-  trailer    TEXT,
-  poster     TEXT,
-  backdrop   TEXT,
-  colors     TEXT[] NOT NULL,
-  featured   BOOLEAN NOT NULL DEFAULT false,
-  added_at   TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-
-CREATE TABLE title_categories (                     -- many-to-many: a title in several rows
-  title_id     TEXT REFERENCES titles(id) ON DELETE CASCADE,
-  category_key TEXT REFERENCES categories(key) ON DELETE CASCADE,
-  PRIMARY KEY (title_id, category_key)
-);
-
-CREATE TABLE my_list (
-  user_id  UUID REFERENCES users(id) ON DELETE CASCADE,
-  title_id TEXT REFERENCES titles(id) ON DELETE CASCADE,
-  added_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  PRIMARY KEY (user_id, title_id)
-);
-
-CREATE TABLE watch_progress (                       -- Continue Watching + history
-  user_id    UUID REFERENCES users(id) ON DELETE CASCADE,
-  title_id   TEXT REFERENCES titles(id) ON DELETE CASCADE,
-  position   REAL NOT NULL,
-  duration   REAL NOT NULL,
-  completed  BOOLEAN NOT NULL DEFAULT false,
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  PRIMARY KEY (user_id, title_id)
-);
-CREATE INDEX watch_progress_recent ON watch_progress (updated_at DESC); -- trending, admin activity
-
-CREATE TABLE uploads (                              -- admin posters/backdrops, so they survive deploys too
-  name       TEXT PRIMARY KEY,                      -- '<uuid>.jpg'
-  mime       TEXT NOT NULL,
-  data       BYTEA NOT NULL,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-
-CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TIMESTAMPTZ DEFAULT now());
+```
+server/src/store/
+├── index.js      picks the backend once at start-up: DATABASE_URL set → postgres.js, else json.js
+├── json.js       the JSON-file backend
+└── postgres.js   the PostgreSQL backend: schema migrations + SQL queries
 ```
 
-`ON DELETE CASCADE` replaces the manual clean-up code: deleting a title or user automatically removes its list entries and progress.
+Both backends export the **same functions** (`findUserByEmail`, `saveProgress`, `getCatalog`, …), so the routes simply call `store.something()` and don't know which one is in use. This is the **repository pattern**: storage details are hidden behind a small interface. The catalog logic (search, recommendations, rows) lives in `content.js` as plain functions shared by both.
 
-## How the code changes
+The API's URLs and responses are identical in both modes, so the React app, the video player and the progress-saving calls didn't change at all.
 
-- A new `server/src/store/` layer with one function per operation (`findUserByEmail`, `saveProgress`, `listContinueWatching`, …). The routes call these instead of `loadDb()`/`saveDb()`.
-- Two implementations: **JSON** (today's behaviour, used when `DATABASE_URL` is not set, so local development keeps working with no setup) and **PostgreSQL** (used when `DATABASE_URL` is set).
-- API URLs and response shapes stay the same, so the React app needs no changes. The player and the progress-saving calls are untouched.
-- Only one new dependency: `pg`, the standard PostgreSQL driver.
+## Schema
 
-## Migration strategy (nothing is deleted)
+Created automatically by **migration 1** the first time the server starts with an empty database. Migrations are numbered, run once each inside a transaction, and are recorded in `schema_migrations`.
 
-1. **Create the tables:** on start-up the server applies any missing numbered migrations, recorded in `schema_migrations`.
-2. **Import:** `npm run migrate:import -- path/to/db.json` copies users, lists, progress, titles, categories and uploaded images into PostgreSQL in **one transaction**: either everything is copied or nothing is. It uses `INSERT … ON CONFLICT DO NOTHING`, so running it twice is safe and never overwrites rows already in PostgreSQL. The JSON file is only read, never changed.
-3. **Verify:** the script prints row counts from both sides, and they must match.
-4. **Switch:** set `DATABASE_URL` on Render. The JSON file stays as a backup.
+| Table | Holds | Notes |
+|---|---|---|
+| `users` | accounts | `email` UNIQUE (stops duplicate sign-ups even at the same instant); `token_version` revokes sessions; `password_hash` only (bcrypt) |
+| `categories` | homepage rows | `seq` keeps their order |
+| `titles` | movies | `genres`, `cast_names`, `colors` are PostgreSQL arrays; CHECK constraints on rating (0–10) and maturity |
+| `title_categories` | which movie is in which row | many-to-many; `position` keeps the order |
+| `my_list` | saved titles per user | primary key (user, title): no duplicates |
+| `watch_progress` | Continue Watching + history | one row per user and title, updated in place ("upsert"); index on `updated_at` |
+| `uploads` | admin-uploaded posters/backdrops | stored as bytes (`BYTEA`), so they survive deploys too |
 
-**About the current live data:** the live site's database file is on Render's temporary disk. It is erased on every deploy, so to keep the live accounts the import has to run *on Render, before the switch*. Render's free plan has no shell, so the import would run as a one-time step during the deploy that adds PostgreSQL.
+Foreign keys use `ON DELETE CASCADE`: deleting a user or a movie automatically removes the related list entries, progress and category links. The seed catalog is inserted **once**, together with migration 1, so a movie an admin deletes never comes back.
 
-## What you need to provide
+Every query uses `$1, $2…` placeholders, never string building, so user input can't change a query (no SQL injection).
 
-1. A free PostgreSQL database. [Neon](https://neon.tech) is recommended: its free tier doesn't expire. Create a project and copy the **connection string** (it starts with `postgresql://`).
-2. In Render → `streambox` → **Environment**, add `DATABASE_URL` with that string.
+## Importing an existing JSON database
 
-Never paste the connection string into chat or commit it to Git: it contains the database password.
+```bash
+cd server
+npm run import-json -- --dry-run          # shows what would be copied, saves nothing
+npm run import-json                       # copies data/db.json (+ data/uploads) into PostgreSQL
+npm run import-json -- path/to/db.json    # a different file
+```
+
+- The JSON file is only **read**, never changed.
+- Everything is copied in **one transaction**: all of it, or nothing.
+- Rows that already exist in PostgreSQL are **left alone**, so running it twice is safe and newer data is never overwritten. Only `--update-catalog` lets movie and category details from the file replace the database's copies.
+- Accounts keep their passwords (the bcrypt hashes are copied as they are).
+
+**About the old live data on Render:** it lives in a JSON file on Render's temporary disk, and the code running there has no export feature. Every deploy starts on a fresh disk, so that data can't be carried over. After the switch, live accounts start fresh; from then on, deploys and restarts keep everything.
+
+## Turning it on (Render)
+
+1. Render → your `streambox` service → **Environment** → add `DATABASE_URL` = your connection string (from neon.tech) → **Save**.
+2. Deploy the latest code (`git push`). In the deploy logs, look for `Database migration 1 applied` (first time only) and `storage: postgres`.
+
+If the database can't be reached at start-up, the server stops with a clear message instead of running half-working, and Render keeps the previous version online.
+
+## Testing it locally
+
+All PostgreSQL tests were run against a temporary local PostgreSQL, never against the real database, because tests create fake users and activity. To try StreamBox on your Neon database from your laptop, put `DATABASE_URL` in `server/.env` and run `npm run dev`. Anything you do then goes into the real database.

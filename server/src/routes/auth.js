@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { randomUUID } from 'node:crypto';
-import { loadDb, saveDb } from '../db.js';
+import store from '../store/index.js';
 import { signToken, requireAuth, isAdminEmail } from '../auth.js';
 import { rateLimit } from '../rateLimit.js';
 import { AVATAR_IDS, DEFAULT_AVATAR } from '../avatars.js';
@@ -50,17 +50,13 @@ router.post('/signup', authLimit, async (req, res) => {
   const problem = passwordProblem(password);
   if (problem) return res.status(400).json({ error: problem });
 
-  // Hash BEFORE loading the database: load → check → save then runs without any
-  // waiting in between, so two signups at the same moment can't overwrite each other.
   const passwordHash = await bcrypt.hash(password, 10);
-  const db = loadDb();
-  if (db.users.some((u) => u.email === email)) {
+  const user = { id: randomUUID(), name, email, passwordHash, avatar: DEFAULT_AVATAR, tokenVersion: 0, createdAt: new Date().toISOString() };
+  // createUser checks the email and saves in one atomic step (a UNIQUE constraint in
+  // PostgreSQL), so two sign-ups with the same email at the same moment can't both succeed.
+  if (!(await store.createUser(user))) {
     return res.status(409).json({ error: 'That email is already registered' });
   }
-  const user = { id: randomUUID(), name, email, passwordHash, avatar: DEFAULT_AVATAR, tokenVersion: 0, createdAt: new Date().toISOString() };
-  db.users.push(user);
-  db.lists[user.id] = [];
-  saveDb(db);
   res.status(201).json({ token: signToken(user), user: publicUser(user) });
 });
 
@@ -68,7 +64,7 @@ router.post('/signup', authLimit, async (req, res) => {
 router.post('/login', authLimit, loginPerEmail, async (req, res) => {
   const email = String(req.body?.email ?? '').trim().toLowerCase();
   const password = String(req.body?.password ?? '');
-  const user = loadDb().users.find((u) => u.email === email);
+  const user = await store.findUserByEmail(email);
   // Same message for "no such user" and "wrong password" so attackers can't probe emails.
   if (!user || !(await bcrypt.compare(password, user.passwordHash))) {
     return res.status(401).json({ error: 'Wrong email or password' });
@@ -82,7 +78,7 @@ router.get('/me', requireAuth, (req, res) => {
 });
 
 // PATCH /api/auth/me  { name?, avatar? }  -> update profile information
-router.patch('/me', requireAuth, (req, res) => {
+router.patch('/me', requireAuth, async (req, res) => {
   const updates = {};
   if (req.body?.name !== undefined) {
     const name = String(req.body.name).trim();
@@ -93,10 +89,7 @@ router.patch('/me', requireAuth, (req, res) => {
     if (!AVATAR_IDS.includes(req.body.avatar)) return res.status(400).json({ error: 'Choose one of the listed avatars' });
     updates.avatar = req.body.avatar;
   }
-  const db = loadDb();
-  const user = db.users.find((u) => u.id === req.userId);
-  Object.assign(user, updates);
-  saveDb(db);
+  const user = await store.updateUser(req.userId, updates);
   res.json({ user: publicUser(user) });
 });
 
@@ -112,21 +105,14 @@ router.post('/change-password', authLimit, requireAuth, async (req, res) => {
   if (problem) return res.status(400).json({ error: problem, fields: { newPassword: problem } });
   if (currentPassword === newPassword) return res.status(400).json({ error: 'Choose a password different from the current one', fields: { newPassword: 'Same as current' } });
 
-  const passwordHash = await bcrypt.hash(newPassword, 10);
-  const db = loadDb(); // loaded after the awaits, so nothing is lost meanwhile
-  const user = db.users.find((u) => u.id === req.userId);
-  user.passwordHash = passwordHash;
-  user.tokenVersion = (user.tokenVersion ?? 0) + 1;
-  saveDb(db);
+  // Saves the new password and signs out every other device in one atomic step.
+  const user = await store.changePassword(req.userId, await bcrypt.hash(newPassword, 10));
   res.json({ token: signToken(user), user: publicUser(user) });
 });
 
 // POST /api/auth/logout-all  -> every token issued so far stops working (all devices)
-router.post('/logout-all', requireAuth, (req, res) => {
-  const db = loadDb();
-  const user = db.users.find((u) => u.id === req.userId);
-  user.tokenVersion = (user.tokenVersion ?? 0) + 1;
-  saveDb(db);
+router.post('/logout-all', requireAuth, async (req, res) => {
+  await store.bumpTokenVersion(req.userId);
   res.status(204).end();
 });
 

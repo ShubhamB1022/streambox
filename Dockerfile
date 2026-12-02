@@ -14,6 +14,7 @@ WORKDIR /app
 COPY server/package*.json server/
 RUN npm ci --prefix server --omit=dev
 COPY server/src server/src
+COPY server/scripts server/scripts
 COPY --from=client /app/client/dist client/dist
 
 ENV NODE_ENV=production PORT=4000 DB_PATH=/app/data/db.json

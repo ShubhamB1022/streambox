@@ -6,7 +6,7 @@
 // the version it was issued with. Changing the password or pressing "Sign out
 // everywhere" increases the version, so all older tokens stop working at once.
 import jwt from 'jsonwebtoken';
-import { loadDb } from './db.js';
+import store from './store/index.js';
 
 const SECRET = process.env.JWT_SECRET || 'dev-only-secret-change-me';
 if (process.env.NODE_ENV === 'production' && !process.env.JWT_SECRET) {
@@ -28,7 +28,7 @@ export function signToken(user) {
 }
 
 // Returns { user } for a valid, unrevoked token, or { error }.
-function userFromHeader(req) {
+async function userFromHeader(req) {
   const header = req.headers.authorization || '';
   const token = header.startsWith('Bearer ') ? header.slice(7) : null;
   if (!token) return { error: 'Please log in' };
@@ -38,7 +38,7 @@ function userFromHeader(req) {
   } catch {
     return { error: 'Session expired, please log in again' };
   }
-  const user = loadDb().users.find((u) => u.id === payload.sub);
+  const user = await store.findUserById(payload.sub);
   // Tokens issued before versions existed have no "ver"; they count as version 0.
   if (!user || (payload.ver ?? 0) !== (user.tokenVersion ?? 0)) {
     return { error: 'Session expired, please log in again' };
@@ -47,8 +47,8 @@ function userFromHeader(req) {
 }
 
 // Middleware: put it in front of any route that needs a logged-in user.
-export function requireAuth(req, res, next) {
-  const { user, error } = userFromHeader(req);
+export async function requireAuth(req, res, next) {
+  const { user, error } = await userFromHeader(req);
   if (error) return res.status(401).json({ error });
   req.userId = user.id;
   req.user = user;
@@ -57,8 +57,8 @@ export function requireAuth(req, res, next) {
 
 // Middleware for routes that work for everyone but add personal data when logged in
 // (e.g. Continue Watching on the home page). An invalid token is simply ignored.
-export function optionalAuth(req, res, next) {
-  const { user } = userFromHeader(req);
+export async function optionalAuth(req, res, next) {
+  const { user } = await userFromHeader(req);
   req.userId = user?.id ?? null;
   req.user = user ?? null;
   next();
@@ -66,8 +66,8 @@ export function optionalAuth(req, res, next) {
 
 // Middleware: logged in AND an admin. Checked on the server for every admin request,
 // so hiding the Admin link in the UI is not the only protection.
-export function requireAdmin(req, res, next) {
-  requireAuth(req, res, () => {
+export async function requireAdmin(req, res, next) {
+  await requireAuth(req, res, () => {
     if (!isAdminEmail(req.user.email)) return res.status(403).json({ error: 'Admins only' });
     next();
   });
