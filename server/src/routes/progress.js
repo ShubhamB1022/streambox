@@ -16,6 +16,20 @@ router.get('/', (req, res) => {
   res.json(continueWatching(loadDb(), req.userId));
 });
 
+// GET /api/progress/history  -> everything the viewer has watched (finished or not),
+// most recent first. Read-only: used by the Account page's "Viewing activity".
+router.get('/history', (req, res) => {
+  const db = loadDb();
+  const mine = db.progress[req.userId] ?? {};
+  res.json(Object.entries(mine)
+    .map(([id, p]) => {
+      const t = findTitle(db, id);
+      return t && { id, title: t.title, poster: t.poster, colors: t.colors, updatedAt: p.updatedAt, ...withPercent(p) };
+    })
+    .filter(Boolean)
+    .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)));
+});
+
 // PUT /api/progress/:id  { position, duration }  (seconds) -> save where the viewer is
 router.put('/:id', (req, res) => {
   const position = Number(req.body?.position);

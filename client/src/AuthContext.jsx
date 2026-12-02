@@ -36,7 +36,14 @@ export function AuthProvider({ children }) {
     setUser(null);
   }
 
-  return <AuthContext.Provider value={{ user, loading, authenticate, logout }}>{children}</AuthContext.Provider>;
+  // After a profile edit or password change the server returns the updated user,
+  // and (for a password change) a fresh token replacing the now-revoked one.
+  function updateSession({ user: nextUser, token }) {
+    if (token) setToken(token);
+    if (nextUser) setUser(nextUser);
+  }
+
+  return <AuthContext.Provider value={{ user, loading, authenticate, logout, updateSession }}>{children}</AuthContext.Provider>;
 }
 
 export const useAuth = () => useContext(AuthContext);

@@ -30,25 +30,31 @@ export const seedCategories = [
   { key: 'docs', title: 'Documentaries' },
 ];
 
-const base = { poster: null, backdrop: null, trailer: null, featured: false, language: 'English' };
+// director/cast are only filled where verified (Wikipedia infoboxes, checked 2026-12); the
+// fictional demo titles have none, and the UI hides empty fields instead of guessing.
+const base = { poster: null, backdrop: null, trailer: null, featured: false, language: 'English', director: null, cast: [] };
 
 export const seedTitles = [
-  { ...base, id: 'tears-of-steel', title: 'Tears of Steel', year: 2012, maturity: '13+', duration: '12m', rating: 7.4,
+  { ...base, id: 'tears-of-steel', title: 'Tears of Steel', director: 'Ian Hubert', cast: ['Derek de Lint', 'Sergio Hasselbaink', 'Rogier Schippers', 'Vanja Rukavina', 'Denise Rebergen', 'Jody Bhe', 'Chris Haley'],
+    year: 2012, maturity: '13+', duration: '12m', rating: 7.4,
     genres: ['Sci-Fi', 'Action'], categories: ['scifi', 'action'], colors: ['#1d3557', '#e63946'], featured: true,
     poster: '/images/tears-of-steel-poster.png', backdrop: '/images/tears-of-steel-backdrop.jpg',
     video: STREAMS.tearsOfSteel, addedAt: '2026-11-28T10:00:00.000Z',
     synopsis: 'A group of warriors and scientists gather at the Oude Kerk in Amsterdam to stage a crucial event from the past, in a desperate attempt to rescue the world from destructive robots.' },
-  { ...base, id: 'sintel', title: 'Sintel', year: 2010, maturity: '13+', duration: '15m', rating: 8.1,
+  { ...base, id: 'sintel', title: 'Sintel', director: 'Colin Levy', cast: ['Halina Reijn', 'Thom Hoffman'],
+    year: 2010, maturity: '13+', duration: '15m', rating: 8.1,
     genres: ['Fantasy', 'Adventure'], categories: ['scifi', 'action'], colors: ['#2a9d8f', '#264653'], featured: true,
     poster: '/images/sintel-poster.jpg', backdrop: '/images/sintel-backdrop.jpg',
     video: CLIPS.sintelTrailer, trailer: CLIPS.sintel, addedAt: '2026-11-20T10:00:00.000Z',
     synopsis: 'A lonely young woman searches the wilderness for the baby dragon she once rescued and raised.' },
-  { ...base, id: 'big-buck-bunny', title: 'Big Buck Bunny', year: 2008, maturity: 'All', duration: '10m', rating: 7.6,
+  { ...base, id: 'big-buck-bunny', title: 'Big Buck Bunny', director: 'Sacha Goedegebure', cast: [],
+    year: 2008, maturity: 'All', duration: '10m', rating: 7.6,
     language: 'No dialogue', genres: ['Comedy', 'Animation'], categories: ['comedy'], colors: ['#f4a261', '#e76f51'], featured: true,
     poster: '/images/big-buck-bunny-poster.jpg', backdrop: '/images/big-buck-bunny-backdrop.jpg',
     video: STREAMS.bigBuckBunny, trailer: CLIPS.bunny, addedAt: '2026-11-25T10:00:00.000Z',
     synopsis: 'A giant, gentle rabbit is pushed too far by three bullying rodents and plots a hilarious revenge.' },
-  { ...base, id: 'elephants-dream', title: 'Elephants Dream', year: 2006, maturity: '13+', duration: '11m', rating: 6.9,
+  { ...base, id: 'elephants-dream', title: 'Elephants Dream', director: 'Bassam Kurdali', cast: ['Cas Jansen', 'Tygo Gernandt'],
+    year: 2006, maturity: '13+', duration: '9m', rating: 6.9,
     genres: ['Sci-Fi', 'Mystery'], categories: ['scifi'], colors: ['#6d597a', '#355070'],
     poster: '/images/elephants-dream-poster.jpg', backdrop: '/images/elephants-dream-backdrop.jpg',
     video: STREAMS.bipbop, addedAt: '2026-11-10T10:00:00.000Z',

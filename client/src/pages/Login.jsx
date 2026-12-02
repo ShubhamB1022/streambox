@@ -31,7 +31,7 @@ export default function Login() {
           <input name="name" placeholder="Your name" value={form.name} onChange={update} required />
         )}
         <input name="email" type="email" placeholder="Email" value={form.email} onChange={update} required />
-        <input name="password" type="password" placeholder="Password (6+ characters)" minLength={6} value={form.password} onChange={update} required />
+        <input name="password" type="password" placeholder={mode === 'signup' ? 'Password (8+ characters)' : 'Password'} minLength={mode === 'signup' ? 8 : undefined} value={form.password} onChange={update} required />
         {error && <p className="error">{error}</p>}
         <button className="btn btn-primary wide" disabled={busy}>
           {busy ? 'Please wait…' : mode === 'login' ? 'Sign In' : 'Sign Up'}

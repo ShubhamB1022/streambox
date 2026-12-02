@@ -15,6 +15,9 @@ import adminRoutes from './routes/admin.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
 app.disable('x-powered-by'); // don't advertise the framework
+// On Render (and most hosts) requests arrive through one proxy. Trusting it makes
+// req.ip the visitor's real address, which the login rate limiter relies on.
+app.set('trust proxy', 1);
 
 // Basic security headers on every response.
 app.use((req, res, next) => {
@@ -47,10 +50,20 @@ app.use('/uploads', express.static(UPLOAD_DIR, { ...IMAGE_CACHE, fallthrough: fa
 // ---- Serve the React build (production) ----
 const clientDist = path.join(__dirname, '..', '..', 'client', 'dist');
 if (fs.existsSync(clientDist)) {
-  app.use(express.static(clientDist));
+  // Caching: Vite names built files after their content (index-CaSODbUH.js), so they can
+  // be cached for a year; a new deploy produces new names. index.html must always be
+  // re-checked, or visitors would keep loading an old version of the app.
+  app.use(express.static(clientDist, {
+    setHeaders(res, filePath) {
+      res.set('Cache-Control', filePath.includes(`${path.sep}assets${path.sep}`)
+        ? 'public, max-age=31536000, immutable'
+        : 'no-cache');
+    },
+  }));
   // Single Page App fallback: any unknown GET returns index.html and React Router takes over.
   app.use((req, res, next) => {
-    if (req.method !== 'GET') return next();
+    if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+    res.set('Cache-Control', 'no-cache');
     res.sendFile(path.join(clientDist, 'index.html'));
   });
 }

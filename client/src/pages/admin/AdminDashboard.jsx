@@ -61,6 +61,17 @@ export default function AdminDashboard() {
         <Stat label="Featured" value={stats.featured} hint="in the homepage banner" />
       </section>
 
+      <section className="stat-cards">
+        <Stat label="Plays this week" value={stats.playsThisWeek ?? 0} hint="titles started or continued in 7 days" />
+        <Stat label="New users this week" value={stats.newUsersThisWeek ?? 0} hint="accounts with a sign-up date" />
+        <Stat label="Completion rate" value={`${stats.completionRate ?? 0}%`} hint="plays watched to the end" />
+      </section>
+
+      <div className="admin-columns">
+        <BarList title="Most watched titles" rows={(stats.topTitles ?? []).map((t) => [t.title, t.plays, `/title/${t.id}`])} />
+        <BarList title="Most watched genres" rows={(stats.topGenres ?? []).map((g) => [g.genre, g.plays])} />
+      </div>
+
       <section className="panel">
         <h2>Movies</h2>
         <div className="table-wrap">
@@ -105,6 +116,7 @@ export default function AdminDashboard() {
 
       <div className="admin-columns">
         <CategoryManager categories={categories} onChange={load} />
+        <UserManager onChange={load} />
         <section className="panel">
           <h2>Recent activity</h2>
           {stats.recentActivity.length ? (
@@ -122,6 +134,93 @@ export default function AdminDashboard() {
         </section>
       </div>
     </main>
+  );
+}
+
+// Horizontal bars: each row's bar is sized relative to the biggest value.
+function BarList({ title, rows }) {
+  const max = Math.max(1, ...rows.map(([, n]) => n));
+  return (
+    <section className="panel">
+      <h2>{title}</h2>
+      {rows.length ? (
+        <ul className="bar-list">
+          {rows.map(([label, n, href]) => (
+            <li key={label}>
+              <span className="bar-label">{href ? <Link to={href}>{label}</Link> : label}</span>
+              <span className="bar-track"><span className="bar-fill" style={{ width: `${(n / max) * 100}%` }} /></span>
+              <span className="bar-value">{n}</span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="muted">No viewing activity yet.</p>
+      )}
+    </section>
+  );
+}
+
+// Lists accounts and lets the admin sign a user out everywhere or delete them.
+// The server enforces the rules (admins only; can't delete yourself or another admin).
+function UserManager({ onChange }) {
+  const [users, setUsers] = useState(null);
+  const [confirm, setConfirm] = useState(null); // { id, action }
+  const toast = useToast();
+
+  const load = useCallback(() => {
+    api('/admin/users').then(setUsers).catch((e) => toast(e.message, 'error'));
+  }, [toast]);
+  useEffect(load, [load]);
+
+  async function act(u, action) {
+    if (confirm?.id !== u.id || confirm.action !== action) return setConfirm({ id: u.id, action });
+    try {
+      if (action === 'delete') await api(`/admin/users/${u.id}`, { method: 'DELETE' });
+      else await api(`/admin/users/${u.id}/logout`, { method: 'POST' });
+      toast(action === 'delete' ? `Deleted ${u.email}` : `${u.name} was signed out of all devices`);
+      setConfirm(null);
+      load();
+      onChange();
+    } catch (e) {
+      toast(e.message, 'error');
+    }
+  }
+
+  const button = (u, action, label, confirmLabel) => (
+    <button
+      className={`btn btn-small ${confirm?.id === u.id && confirm.action === action ? 'btn-primary' : 'btn-ghost'}`}
+      onClick={() => act(u, action)}
+      onBlur={() => setConfirm(null)}
+    >
+      {confirm?.id === u.id && confirm.action === action ? confirmLabel : label}
+    </button>
+  );
+
+  return (
+    <section className="panel">
+      <h2>Users</h2>
+      {users === null ? <p className="muted">Loading…</p> : (
+        <ul className="user-list">
+          {users.map((u) => (
+            <li key={u.id}>
+              <div>
+                <strong>{u.name}</strong> {u.isAdmin && <span className="pill">Admin</span>} {u.isYou && <span className="pill pill-muted">You</span>}
+                <div className="muted small">
+                  {u.email} · {u.watched} watched · {u.listCount} in list
+                  {u.createdAt && <> · joined {new Date(u.createdAt).toLocaleDateString()}</>}
+                </div>
+              </div>
+              {!u.isYou && (
+                <span className="row-actions">
+                  {button(u, 'logout', 'Sign out', 'Confirm')}
+                  {!u.isAdmin && button(u, 'delete', 'Delete', 'Confirm delete')}
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 

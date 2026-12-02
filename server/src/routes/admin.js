@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { loadDb, saveDb, UPLOAD_DIR } from '../db.js';
-import { requireAdmin } from '../auth.js';
+import { requireAdmin, isAdminEmail } from '../auth.js';
 import { findTitle, viewCounts } from '../content.js';
 
 const router = Router();
@@ -54,7 +54,13 @@ function validateTitle(body, categories) {
     poster: url('poster', { allowLocal: true }),
     backdrop: url('backdrop', { allowLocal: true }),
     featured: body?.featured === true,
+    director: str('director', 80, { required: false }) || null,
   };
+
+  const cast = (Array.isArray(body?.cast) ? body.cast : String(body?.cast ?? '').split(','))
+    .map((c) => String(c).trim()).filter(Boolean);
+  if (cast.length > 20 || cast.some((c) => c.length > 60)) errors.cast = 'Up to 20 names, each up to 60 characters';
+  value.cast = [...new Set(cast)];
 
   const year = Number(body?.year);
   if (!Number.isInteger(year) || year < 1888 || year > new Date().getFullYear() + 2) errors.year = 'Enter a valid year';
@@ -96,12 +102,29 @@ router.get('/stats', (req, res) => {
     }
   }
   activity.sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+
+  const weekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
+  const records = Object.values(db.progress).flatMap((perUser) => Object.values(perUser));
+  const genreViews = {};
+  for (const [id, n] of Object.entries(views)) {
+    for (const g of findTitle(db, id)?.genres ?? []) genreViews[g] = (genreViews[g] ?? 0) + n;
+  }
   res.json({
     titles: db.titles.length,
     users: db.users.length,
     plays: Object.values(views).reduce((a, b) => a + b, 0),
     featured: db.titles.filter((t) => t.featured).length,
     categories: db.categories.length,
+    playsThisWeek: records.filter((p) => Date.parse(p.updatedAt) >= weekAgo).length,
+    // Only accounts created after sign-up dates were recorded can be counted here.
+    newUsersThisWeek: db.users.filter((u) => u.createdAt && Date.parse(u.createdAt) >= weekAgo).length,
+    completionRate: records.length ? Math.round((records.filter((p) => p.completed).length / records.length) * 100) : 0,
+    topTitles: Object.entries(views)
+      .sort(([, a], [, b]) => b - a).slice(0, 5)
+      .map(([id, plays]) => ({ id, title: findTitle(db, id)?.title ?? id, plays })),
+    topGenres: Object.entries(genreViews)
+      .sort(([, a], [, b]) => b - a).slice(0, 5)
+      .map(([genre, plays]) => ({ genre, plays })),
     recentActivity: activity.slice(0, 10),
   });
 });
@@ -145,6 +168,7 @@ router.put('/titles/:id', (req, res) => {
   if (errors) return badRequest(res, errors);
   Object.assign(existing, value);
   saveDb(db);
+  removeUnusedUploads(db);
   res.json(existing);
 });
 
@@ -168,6 +192,7 @@ router.delete('/titles/:id', (req, res) => {
   for (const userId of Object.keys(db.lists)) db.lists[userId] = db.lists[userId].filter((id) => id !== req.params.id);
   for (const perUser of Object.values(db.progress)) delete perUser[req.params.id];
   saveDb(db);
+  removeUnusedUploads(db);
   res.status(204).end();
 });
 
@@ -235,10 +260,101 @@ router.post('/uploads', express.raw({ type: Object.keys(SIGNATURES), limit: '5mb
   if (!kind || !Buffer.isBuffer(req.body) || !req.body.length || !kind.ok(req.body)) {
     return res.status(400).json({ error: 'Upload a JPEG, PNG or WebP image' });
   }
+  const size = imageSize(req.body);
+  if (!size) return res.status(400).json({ error: 'That image file looks damaged. Try saving it again or use another image.' });
+  if (Math.min(size.width, size.height) < MIN_IMAGE_SIDE || Math.max(size.width, size.height) > MAX_IMAGE_SIDE) {
+    return res.status(400).json({ error: `Image is ${size.width}×${size.height}px. Use between ${MIN_IMAGE_SIDE} and ${MAX_IMAGE_SIDE}px on each side.` });
+  }
   fs.mkdirSync(UPLOAD_DIR, { recursive: true });
   const name = `${randomUUID()}.${kind.ext}`;
   fs.writeFileSync(path.join(UPLOAD_DIR, name), req.body);
-  res.status(201).json({ url: `/uploads/${name}` });
+  res.status(201).json({ url: `/uploads/${name}`, width: size.width, height: size.height });
+});
+
+const MIN_IMAGE_SIDE = 150;
+const MAX_IMAGE_SIDE = 8000;
+
+// Reads an image's width and height from its header bytes (PNG, JPEG, WebP).
+// Returns null when the header can't be read, which also catches broken files.
+function imageSize(b) {
+  try {
+    if (b.subarray(0, 4).toString('hex') === '89504e47') return { width: b.readUInt32BE(16), height: b.readUInt32BE(20) };
+    if (b[0] === 0xff && b[1] === 0xd8) {
+      // JPEG: walk the segments until a "start of frame" marker, which holds the size.
+      let i = 2;
+      while (i + 9 < b.length) {
+        if (b[i] !== 0xff) return null;
+        const marker = b[i + 1];
+        if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) {
+          return { height: b.readUInt16BE(i + 5), width: b.readUInt16BE(i + 7) };
+        }
+        i += 2 + b.readUInt16BE(i + 2);
+      }
+      return null;
+    }
+    const chunk = b.subarray(12, 16).toString();
+    if (chunk === 'VP8 ') return { width: b.readUInt16LE(26) & 0x3fff, height: b.readUInt16LE(28) & 0x3fff };
+    if (chunk === 'VP8L') { const bits = b.readUInt32LE(21); return { width: (bits & 0x3fff) + 1, height: ((bits >> 14) & 0x3fff) + 1 }; }
+    if (chunk === 'VP8X') return { width: 1 + b.readUIntLE(24, 3), height: 1 + b.readUIntLE(27, 3) };
+  } catch {
+    // fall through: unreadable header
+  }
+  return null;
+}
+
+// Deletes uploaded images no movie uses any more (replaced or deleted posters), so the
+// disk doesn't fill up. Files from the last hour are kept: an admin may have just
+// uploaded one into a form they haven't saved yet.
+function removeUnusedUploads(db) {
+  if (!fs.existsSync(UPLOAD_DIR)) return;
+  const used = new Set(db.titles.flatMap((t) => [t.poster, t.backdrop]).filter(Boolean).map((u) => path.basename(u)));
+  const hourAgo = Date.now() - 60 * 60 * 1000;
+  for (const file of fs.readdirSync(UPLOAD_DIR)) {
+    const full = path.join(UPLOAD_DIR, file);
+    if (!used.has(file) && fs.statSync(full).mtimeMs < hourAgo) fs.rmSync(full, { force: true });
+  }
+}
+
+// ---------- Users ----------
+
+// GET /api/admin/users  -> accounts, without password hashes
+router.get('/users', (req, res) => {
+  const db = loadDb();
+  res.json(db.users.map((u) => ({
+    id: u.id,
+    name: u.name,
+    email: u.email,
+    createdAt: u.createdAt ?? null,
+    isAdmin: isAdminEmail(u.email),
+    isYou: u.id === req.userId,
+    watched: Object.keys(db.progress[u.id] ?? {}).length,
+    listCount: (db.lists[u.id] ?? []).length,
+  })).sort((a, b) => Date.parse(b.createdAt ?? 0) - Date.parse(a.createdAt ?? 0)));
+});
+
+// POST /api/admin/users/:id/logout  -> sign that user out of every device
+router.post('/users/:id/logout', (req, res) => {
+  const db = loadDb();
+  const user = db.users.find((u) => u.id === req.params.id);
+  if (!user) return res.status(404).json({ error: 'User not found' });
+  user.tokenVersion = (user.tokenVersion ?? 0) + 1;
+  saveDb(db);
+  res.status(204).end();
+});
+
+// DELETE /api/admin/users/:id  -> delete an account and its list and history.
+// Admins can't delete themselves or other admins (remove them from ADMIN_EMAILS first).
+router.delete('/users/:id', (req, res) => {
+  const db = loadDb();
+  const user = db.users.find((u) => u.id === req.params.id);
+  if (!user) return res.status(404).json({ error: 'User not found' });
+  if (user.id === req.userId) return res.status(400).json({ error: "You can't delete your own account here" });
+  if (isAdminEmail(user.email)) return res.status(400).json({ error: 'Admins can only be deleted after removing them from ADMIN_EMAILS' });
+  db.users = db.users.filter((u) => u.id !== user.id);
+  delete db.lists[user.id];
+  delete db.progress[user.id];
+  saveDb(db);
+  res.status(204).end();
 });
 
 export default router;

@@ -41,6 +41,8 @@ From now on, every `git push` to `main` redeploys automatically. That's **contin
 
 Admin rights come only from this setting, never from anything a user can type into the site.
 
+> **Before you push changes:** every deploy on the free plan starts with an empty disk, so live accounts, My Lists, watch progress, admin edits and uploaded posters are erased. Moving to PostgreSQL (`docs/POSTGRES.md`) fixes this permanently.
+
 **Free-tier caveats, and why they matter:**
 - The service sleeps after ~15 minutes without traffic; the next visit takes ~30 to 60 seconds to wake it.
 - **The disk is temporary.** `server/data/db.json` (accounts, My Lists, watch progress, admin edits) and uploaded posters are wiped on every redeploy or restart; the catalog then starts again from the built-in seed titles. The CC-licensed artwork in `server/public/images` is part of the code, so it always survives. For anything you want to keep, move to PostgreSQL (`docs/LEARNING.md` section 7). Render, Neon and Supabase all offer free Postgres. Alternatively, a paid Render plan can attach a persistent disk: mount it at `/var/data` and set `DB_PATH=/var/data/db.json`.

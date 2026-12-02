@@ -83,6 +83,21 @@ In development the site runs on `:5173` and the API on `:4000`. The proxy forwar
 - **Validate on the server.** `validateTitle` checks every field and returns per-field messages, which the form shows next to each input. It also rejects `javascript:` links, which would otherwise run code in visitors' browsers.
 - **Uploads** are checked by their first bytes ("magic numbers"), not only by the name or type the browser claims, and get a random file name so they can't overwrite each other.
 
+### Recommendations (`content.js` → `recommendations`)
+A **content-based** recommender in about 30 lines: every title you watched adds weight to its genres (more if you finished it), every unwatched title gets a score for how well its genres match, and the rating breaks ties. Interview tip: the other big family is **collaborative filtering** ("people who watched X also watched Y"), which needs many users' data, so it suits a later stage.
+
+### Search (`content.js` → `searchTitles`)
+Filters narrow the list, a sort function orders it, and `slice()` cuts out one page. The response also carries **facets** (every genre, language and decade that exists), so the filter menus are built from real data and can never offer an option with zero results across the whole catalog. All choices live in the URL (`useSearchParams`), which makes searches shareable and keeps the Back button working.
+
+### Sessions you can revoke (`auth.js`)
+A JWT is valid until it expires, even if the password changes. To fix that, each user has a `tokenVersion` and every token carries the version it was issued with. Changing the password or pressing "Sign out of all devices" increases the version, so every older token is rejected at once. That's the same idea as "log out everywhere" on Google or Netflix.
+
+### Rate limiting (`rateLimit.js`)
+Counts requests per visitor (and per account for sign-in) in a time window and answers **429 Too Many Requests** past the limit. That makes guessing passwords impractically slow. `app.set('trust proxy', 1)` matters: behind Render's proxy, every request would otherwise appear to come from the proxy's address.
+
+### A race condition we fixed
+Sign-up used to load the database, wait for password hashing, then save. Two sign-ups at the same moment could each save their own copy, and the second save erased the first new user. The fix is to do the slow work (hashing) first, then load, check and save with no waiting in between. Look for this pattern whenever code reads, then `await`s, then writes.
+
 ### Upgrading an existing database (`db.js` → `upgrade`)
 New sections (`titles`, `categories`, `progress`) are added to an older `db.json` the first time the new code reads it, without touching existing users or lists. This is a tiny version of what database **migrations** do.
 
@@ -129,6 +144,8 @@ Each one teaches a new skill. Try first, then compare with how others do it. (Th
 4. Replace `loadDb()/saveDb()` calls in the routes with queries, e.g.
    `await pool.query('SELECT * FROM users WHERE email = $1', [email])`.
    Always use `$1` placeholders, never string concatenation: that's how you prevent **SQL injection**.
+
+StreamBox's full schema and migration plan are in `docs/POSTGRES.md`.
 
 Notice that only the route files change. The frontend doesn't know or care what database you use, because it only sees the API. That separation is the point of having an API.
 

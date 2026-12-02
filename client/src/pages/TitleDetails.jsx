@@ -46,13 +46,17 @@ export default function TitleDetails() {
   }
 
   const [from, to] = title.colors ?? ['#333', '#111'];
+  // Only facts we actually have; nothing is filled in with guesses.
+  const cast = title.cast ?? [];
   const facts = [
+    ['Director', title.director],
+    ['Cast', cast.join(', ')],
     ['Genres', title.genres.join(', ')],
     ['Language', title.language],
     ['Released', title.year],
     ['Duration', title.duration],
     ['Maturity rating', title.maturity],
-  ];
+  ].filter(([, v]) => v !== null && v !== undefined && v !== '');
 
   return (
     <main className="details">
@@ -67,6 +71,9 @@ export default function TitleDetails() {
               <span className="rating" title="StreamBox rating">★ {title.rating.toFixed(1)}</span> · {title.year} ·{' '}
               <span className="badge">{title.maturity}</span> · {title.duration} · {title.language}
             </p>
+            {cast.length > 0 && (
+              <p className="credits"><span className="muted">Starring:</span> {cast.slice(0, 3).join(', ')}{cast.length > 3 ? ', …' : ''}</p>
+            )}
             <div className="actions">
               <Link to={`/watch/${title.id}`} className="btn btn-light">
                 ▶ {title.progress ? 'Resume' : 'Play'}

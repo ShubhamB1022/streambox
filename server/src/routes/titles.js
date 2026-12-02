@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { loadDb } from '../db.js';
 import { requireAuth, optionalAuth } from '../auth.js';
-import { summary, findTitle, viewCounts, continueWatching, similarTitles, isInProgress, withPercent } from '../content.js';
+import { summary, findTitle, viewCounts, continueWatching, similarTitles, isInProgress, withPercent, recommendations, searchTitles } from '../content.js';
 
 const router = Router();
 const ROW_SIZE = 12;
@@ -18,6 +18,29 @@ router.get('/', (req, res) => {
         t.genres.some((g) => g.toLowerCase().includes(q)))
     : titles;
   res.json(items.map(summary));
+});
+
+// GET /api/titles/search?q=&genre=&language=&decade=&sort=&page=&limit=
+// The Search page's endpoint: filters, sorting (relevance | rating | newest | title),
+// pagination, and "facets" (the values each filter can take).
+// The older GET /api/titles?q= above stays as it was, for compatibility.
+const SORTS = ['relevance', 'rating', 'newest', 'title'];
+router.get('/search', (req, res) => {
+  const str = (k, max = 60) => String(req.query[k] ?? '').trim().slice(0, max);
+  const int = (k, def, min, max) => {
+    const n = Number.parseInt(req.query[k], 10);
+    return Number.isFinite(n) ? Math.min(Math.max(n, min), max) : def;
+  };
+  const sort = SORTS.includes(req.query.sort) ? req.query.sort : 'relevance';
+  res.json(searchTitles(loadDb(), {
+    q: str('q', 100),
+    genre: str('genre'),
+    language: str('language'),
+    decade: /^\d{4}s$/.test(req.query.decade ?? '') ? req.query.decade : '',
+    sort,
+    page: int('page', 1, 1, 1000),
+    limit: int('limit', 24, 1, 48),
+  }));
 });
 
 // GET /api/titles/home  -> everything the home page needs in one request.
@@ -52,10 +75,16 @@ router.get('/home', optionalAuth, (req, res) => {
     })),
   ].map((r) => ({ ...r, items: r.items.slice(0, ROW_SIZE).map(summary) }));
 
+  // "Top 10": the 10 most watched titles, shown with big rank numbers. Only once the
+  // site has real viewing activity, so the ranking is never made up.
+  const top10 = popular.filter((t) => allViews[t.id]).slice(0, 10).map(summary);
+
   res.json({
     featured: heroes[0] ?? null, // kept for older clients
     heroes,
     continueWatching: req.userId ? continueWatching(db, req.userId) : [],
+    recommended: req.userId ? recommendations(db, req.userId) : [],
+    top10: top10.length >= 3 ? top10 : [],
     rows: rows.filter((r) => r.items.length),
   });
 });

@@ -30,6 +30,17 @@ function upgrade(db) {
   if (!Array.isArray(db.categories)) { db.categories = structuredClone(seedCategories); changed = true; }
   if (!Array.isArray(db.titles)) { db.titles = structuredClone(seedTitles); changed = true; }
   if (!db.progress || typeof db.progress !== 'object') { db.progress = {}; changed = true; }
+
+  // v3: director and cast. Fill them in only where a title has no value yet, from the
+  // verified seed data; titles the admin added or edited keep what they have.
+  for (const t of db.titles) {
+    const seed = seedTitles.find((s) => s.id === t.id);
+    if (t.director === undefined) { t.director = seed?.director ?? null; changed = true; }
+    if (t.cast === undefined) { t.cast = seed?.cast ? [...seed.cast] : []; changed = true; }
+    // Correct a wrong runtime from the original seed (Elephants Dream runs 9 minutes),
+    // but only if it still has the old seed value, so an admin's own edit is never overwritten.
+    if (t.id === 'elephants-dream' && t.duration === '11m') { t.duration = '9m'; changed = true; }
+  }
   return changed;
 }
 

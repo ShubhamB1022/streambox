@@ -14,7 +14,7 @@ export default function TitleCard({ title, progress, onRemove, to }) {
     <div className="card">
       <Link to={href} className="card-link" aria-label={`${title.title}${progress ? `, ${progress.percent}% watched` : ''}`}>
         {title.poster ? (
-          <img className="card-img" src={title.poster} alt="" loading="lazy" />
+          <img className="card-img" src={title.poster} alt="" loading="lazy" decoding="async" />
         ) : (
           <div className="card-img card-fallback" style={{ background: `linear-gradient(160deg, ${from}, ${toColor})` }}>
             <span className="card-fallback-title">{title.title}</span>

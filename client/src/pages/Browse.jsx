@@ -54,6 +54,9 @@ export default function Browse() {
           items={data.continueWatching}
           cardProps={(t) => ({ progress: t.progress, onRemove: removeFromContinue, to: `/watch/${t.id}` })}
         />
+        {/* Older API responses have no recommended/top10 fields, hence the ?? [] */}
+        <Row title="Recommended For You" items={data.recommended ?? []} />
+        <Row title="Top 10 on StreamBox Today" items={data.top10 ?? []} variant="top10" />
         {data.rows.map((r) => <Row key={r.key} title={r.title} items={r.items} />)}
       </div>
     </main>

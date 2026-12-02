@@ -9,6 +9,7 @@ import MyList from './pages/MyList.jsx';
 import TitleDetails from './pages/TitleDetails.jsx';
 import Watch from './pages/Watch.jsx';
 import NotFound from './pages/NotFound.jsx';
+import Account from './pages/Account.jsx';
 import AdminDashboard from './pages/admin/AdminDashboard.jsx';
 import AdminTitleForm from './pages/admin/AdminTitleForm.jsx';
 
@@ -40,6 +41,7 @@ export default function App() {
         <Route path="/search" element={<Protected><Search /></Protected>} />
         <Route path="/my-list" element={<Protected><MyList /></Protected>} />
         <Route path="/title/:id" element={<Protected><TitleDetails /></Protected>} />
+        <Route path="/account" element={<Protected><Account /></Protected>} />
         <Route path="/watch/:id" element={<Protected><Watch /></Protected>} />
         <Route path="/admin" element={<AdminOnly><AdminDashboard /></AdminOnly>} />
         <Route path="/admin/titles/new" element={<AdminOnly><AdminTitleForm /></AdminOnly>} />

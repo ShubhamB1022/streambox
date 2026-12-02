@@ -11,6 +11,7 @@ const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const EMPTY = {
   title: '', synopsis: '', year: String(new Date().getFullYear()), duration: '', language: 'English',
   maturity: '13+', rating: '7.0', genres: '', categories: [], video: '', trailer: '', poster: '', backdrop: '', featured: false,
+  director: '', cast: '',
 };
 
 // One form for both "Add movie" (/admin/titles/new) and "Edit" (/admin/titles/:id/edit).
@@ -34,6 +35,8 @@ export default function AdminTitleForm() {
         year: String(t.year),
         rating: String(t.rating),
         genres: t.genres.join(', '),
+        director: t.director ?? '',
+        cast: (t.cast ?? []).join(', '),
         trailer: t.trailer ?? '',
         poster: t.poster ?? '',
         backdrop: t.backdrop ?? '',
@@ -63,6 +66,8 @@ export default function AdminTitleForm() {
       year: Number(form.year),
       rating: Number(form.rating),
       genres: form.genres.split(',').map((g) => g.trim()).filter(Boolean),
+      cast: form.cast.split(',').map((c) => c.trim()).filter(Boolean),
+      director: form.director.trim() || null,
       trailer: form.trailer.trim() || null,
       poster: form.poster.trim() || null,
       backdrop: form.backdrop.trim() || null,
@@ -104,6 +109,8 @@ export default function AdminTitleForm() {
           {field('year', 'Release year', { type: 'number', min: 1888, max: new Date().getFullYear() + 2, required: true })}
           {field('duration', 'Duration', { placeholder: '1h 45m', required: true, maxLength: 20 })}
           {field('language', 'Language', { required: true, maxLength: 40 })}
+          {field('director', 'Director (optional)', { maxLength: 80 })}
+          {field('cast', 'Cast (optional, comma-separated)', { placeholder: 'Leave empty if unknown' })}
           {field('rating', 'Rating (0–10)', { type: 'number', min: 0, max: 10, step: 0.1, required: true })}
           <label className={`field ${errors.maturity ? 'has-error' : ''}`}>
             <span>Maturity rating</span>
